@@ -4,7 +4,7 @@ A private pair-programming workspace with live multi-file editing, room chat, re
 
 **React · TypeScript · Monaco · Yjs · WebSockets · Express · Prisma · PostgreSQL · QuickJS**
 
-[Run locally](#run-locally) · [Architecture](docs/ARCHITECTURE.md) · [Permissions and usage](docs/USAGE.md) · [Free deployment guide](docs/DEPLOYMENT.md)
+[Live demo](https://pairpad-cpiz.onrender.com/) · [Run locally](#run-locally) · [Architecture](docs/ARCHITECTURE.md) · [Permissions and usage](docs/USAGE.md) · [Free deployment guide](docs/DEPLOYMENT.md)
 
 ![Two browsers collaborating on a TypeScript solution in Pairpad, with live chat and console output](docs/screenshots/workspace.png)
 
@@ -62,6 +62,8 @@ Playwright uses system Chrome on Windows when available. Otherwise run `npx play
 
 ## Deployment status and scope
 
-Prepared for a **Render Free web service and Neon Free PostgreSQL**. No live deployment is linked. Free services can sleep and have usage limits. This is a single-instance portfolio demo. Version retention and total room storage are unbounded. Use sample data, keep secrets out of rooms and maintain independent backups. Password reset and guest recovery are unavailable.
+The live demo runs on **Render Free** with **Neon Free PostgreSQL**. The first visit after idle time can take about a minute. Browser checks on the live deployment verified HTTPS, editing across two independent WSS sessions, TypeScript execution, and recovery of edits, chat and a named version after a redeploy.
+
+This is a single-instance portfolio demo with free-tier usage limits. Version retention and total room storage are unbounded. Use sample data, keep secrets out of rooms and maintain independent backups. Password reset and guest recovery are unavailable.
 
 See [deployment and rollback](docs/DEPLOYMENT.md), [configuration placeholders](.env.example) and [development conventions](AGENTS.md). The monorepo contains the [React client](apps/frontend), [Node service and migrations](apps/backend) and [shared validation and types](packages/shared).
