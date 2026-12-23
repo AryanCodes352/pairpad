@@ -1,0 +1,52 @@
+{
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "name": "pairpad",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": "^22.18 || >=24.0.0"
+  },
+  "scripts": {
+    "postinstall": "npm run db:generate",
+    "db:generate": "npm run generate -w @pairpad/backend",
+    "db:migrate": "npm run migrate -w @pairpad/backend",
+    "legacy:owner": "node --import tsx apps/backend/src/assign-owner.ts",
+    "dev": "concurrently -k -n api,web \"npm run dev -w @pairpad/backend\" \"npm run dev -w @pairpad/frontend\"",
+    "typecheck": "npm run typecheck --workspaces",
+    "build": "npm run typecheck && npm run build -w @pairpad/backend && npm run build -w @pairpad/frontend",
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "serve:e2e": "npm run build --workspaces --if-present && concurrently -k \"npm run start -w @pairpad/backend\" \"npm run preview -w @pairpad/frontend\"",
+    "test:e2e": "playwright test",
+    "test:production": "node --test scripts/production.mjs",
+    "start": "node apps/backend/dist/index.js"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "^3.22.1"
+    },
+    "prisma": {
+      "mysql2": "^3.24.7"
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@playwright/test": "^1.58.0",
+    "@types/node": "^24.10.0",
+    "concurrently": "^9.2.1",
+    "eslint": "^10.0.0",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "globals": "^17.0.0",
+    "http-proxy-3": "^2.0.2",
+    "prettier": "^3.7.4",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.54.0",
+    "vitest": "^4.0.18"
+  }
+}

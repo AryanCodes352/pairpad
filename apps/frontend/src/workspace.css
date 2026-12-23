@@ -1,0 +1,318 @@
+.workspace {
+  background: var(--background);
+}
+.tools button[aria-pressed='true'] {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.language,
+.role-select {
+  border-radius: 8px;
+  padding: 7px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  cursor: pointer;
+}
+.language:disabled {
+  opacity: 0.8;
+  cursor: default;
+}
+.file-icon {
+  font: 700 10px/1.5 var(--font-mono);
+  display: inline-block;
+  flex: none;
+  min-width: 24px;
+  text-align: center;
+  color: #54a5ff;
+}
+.file-icon.python {
+  color: #dda832;
+}
+.file-icon.cpp {
+  color: var(--accent2);
+}
+.file-icon.java {
+  color: var(--accent1);
+}
+.file-icon.javascript {
+  color: #dba823;
+}
+.side-panel {
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--background);
+}
+.explorer {
+  width: 235px;
+  border-right: 1px solid var(--border);
+  border-left: none;
+}
+.panel-heading {
+  height: 52px;
+  flex-shrink: 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  padding: 0 12px 0 16px;
+  gap: 8px;
+}
+.panel-heading button,
+.file-row button:not(:first-child) {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 30px;
+  color: var(--muted-foreground);
+  border-radius: 6px;
+}
+.panel-heading svg,
+.file-row svg {
+  width: 16px;
+  height: 16px;
+}
+.panel-heading button:hover,
+.file-row button:not(:first-child):hover {
+  color: var(--primary);
+  background: var(--muted);
+}
+.file-row {
+  border-radius: 8px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  padding: 0 4px 0 6px;
+  margin-bottom: 3px;
+}
+.file-row.chosen,
+.file-row:hover {
+  background: var(--card);
+}
+.file-row.chosen {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.side-panel button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.shade {
+  display: none;
+}
+@media (max-width: 899px) {
+  .shade {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    background: #0007;
+  }
+  .side-panel {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 11;
+    width: min(90%, 330px);
+  }
+  .explorer {
+    left: 0;
+    right: auto;
+  }
+}
+@media (max-width: 639px) {
+  .tools {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .tools button {
+    padding: 0 7px;
+    gap: 4px;
+  }
+  .tools .language {
+    width: 92px;
+    padding: 6px 1px;
+    font-size: 12px;
+  }
+  .workspace header {
+    padding-inline: 10px;
+    gap: 4px;
+  }
+  .tools .file-icon {
+    display: none;
+  }
+}
+@media (max-width: 365px) {
+  .workspace header a[aria-label='Pairpad home'] span {
+    display: none;
+  }
+}
+.console-panel {
+  border-top: 1px solid var(--border);
+  background: var(--card);
+  flex-shrink: 0;
+}
+.console-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  min-height: 48px;
+  padding: 7px 16px;
+  font-size: 13px;
+}
+.console-toolbar > button:first-child {
+  margin-right: auto;
+}
+.console-toolbar > button:not(.run):hover {
+  color: var(--primary);
+}
+.sandbox-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.console-toolbar .run {
+  height: 32px;
+  padding-inline: 16px;
+  gap: 7px;
+  font-size: 13px;
+}
+.console-toolbar .run svg {
+  height: 14px;
+  width: 14px;
+  fill: currentColor;
+}
+.console-body {
+  display: flex;
+  flex-direction: column;
+  height: clamp(105px, 26dvh, 310px);
+  background: var(--background);
+  font: 13px/1.65 var(--font-mono);
+  border-top: 1px solid var(--border);
+}
+.console-output {
+  flex: 1;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px 18px;
+}
+.out-error {
+  color: var(--accent1);
+}
+.out-command {
+  color: var(--muted-foreground);
+}
+.out-result {
+  color: var(--accent3);
+}
+.out-warn {
+  color: var(--accent2);
+}
+.console-body form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  color: var(--primary);
+  border-top: 1px solid var(--border);
+}
+.console-body input {
+  flex: 1;
+  min-width: 0;
+  color: var(--foreground);
+}
+.console-body form button {
+  font: 500 12px var(--font-sans);
+}
+.console-body form button:disabled {
+  color: var(--muted-foreground);
+}
+.versions {
+  display: grid;
+  grid-template-columns: 245px 1fr;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  height: min(52dvh, 500px);
+  margin-top: 18px;
+  overflow: hidden;
+  background: var(--background);
+}
+.version-list {
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+}
+.version-list button {
+  width: 100%;
+  display: grid;
+  text-align: left;
+  padding: 13px 15px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.version-list button:hover {
+  background: var(--muted);
+}
+.version-list button[aria-pressed='true'] {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+.version-list small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.version-preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.version-preview select {
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  font-size: 13px;
+}
+.version-preview pre {
+  padding: 16px;
+  overflow: auto;
+  flex: 1;
+  font-size: 13px;
+}
+@media (max-width: 940px) {
+  .sandbox-badge {
+    display: none;
+  }
+}
+@media (max-width: 639px) {
+  .versions {
+    grid-template-columns: 1fr;
+    grid-template-rows: 115px 1fr;
+    height: 60dvh;
+  }
+  .version-list {
+    border-bottom: 1px solid var(--border);
+  }
+  .console-toolbar {
+    gap: 10px;
+    padding-inline: 9px;
+    font-size: 12px;
+  }
+  .tools button[aria-label='Version history'],
+  .tools button[aria-label='Toggle files'] {
+    width: 31px;
+  }
+  .tools {
+    gap: 2px;
+  }
+  .tools .language {
+    width: 86px;
+  }
+}

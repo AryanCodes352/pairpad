@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "name": "@pairpad/shared",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
