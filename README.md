@@ -51,12 +51,14 @@ Register from the account menu to retain a guest room before the seven-day sessi
 
 ## Verification
 
+The WebRTC release (`c96c003`) passed **55 tests** across 36 unit and integration tests, 18 Playwright tests and one production integration test. A separate live check ran for 10 minutes with two independent browser sessions on one network and verified two-way audio and video over WebRTC with secure WebSocket signaling.
+
 | Command                                   | What it checks                                                                                               |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `npm run format:check` and `npm run lint` | Formatting and ESLint                                                                                        |
 | `npm run build`                           | Strict type checking across workspaces and both production builds                                            |
 | `npm test`                                | API, authentication, permissions, WebSockets, storage and production configuration                           |
-| `npm run test:e2e`                        | Playwright collaboration, restoration and execution in all five languages                                    |
+| `npm run test:e2e`                        | Playwright collaboration, restoration, WebRTC calls and execution in all five languages                      |
 | `npm run test:production`                 | Built server behind local TLS, real PostgreSQL migrations, WSS, secure cookies and persistence after restart |
 
 Playwright uses system Chrome on Windows when available. Otherwise run `npx playwright install chromium` once or set `PLAYWRIGHT_CHANNEL`. Run browser suites separately. The production test additionally requires [PostgreSQL tools and OpenSSL](docs/DEPLOYMENT.md#local-production-check).
