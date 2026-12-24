@@ -294,8 +294,11 @@ test('production · TLS PostgreSQL, secure browser sessions, WSS and restart', a
   for (const p of [page, peer]) {
     await p.context().grantPermissions(['camera', 'microphone'])
     await button(p, 'Audio / video call').click()
-    await button(p, 'Join audio and video').click()
   }
+  await button(page, 'Turn on camera').click()
+  await expect(peer.getByLabel('Peer media')).toBeVisible()
+  for (const p of [page, peer]) await button(p, 'Turn on microphone').click()
+  await button(peer, 'Turn on camera').click()
   for (const p of [page, peer]) {
     await expect(p.getByText('Call connected')).toBeVisible({ timeout: 30000 })
     const media = p.getByLabel('Peer media')
@@ -309,8 +312,11 @@ test('production · TLS PostgreSQL, secure browser sessions, WSS and restart', a
     await expect.poll(() => media.evaluate((element) => element.videoWidth)).toBeGreaterThan(0)
   }
   if (callSignals) await soakCall([page, peer], callSignals)
-  await button(page, 'Leave call').click()
-  await expect(peer.getByText('The other participant left the call.')).toBeVisible()
+  await button(page, 'Turn off camera').click()
+  await expect(peer.getByLabel('Peer media')).toHaveCount(0)
+  await expect(peer.getByLabel('Your media')).toBeVisible()
+  await button(peer, 'Turn off camera').click()
+  for (const p of [page, peer]) await button(p, 'Turn off microphone').click()
   for (const p of [page, peer]) await button(p, 'Audio / video call').click()
   assert.ok(peer.url() === room)
   assert.ok(sockets.length >= 4 && sockets.every((url) => url.startsWith('wss://')))

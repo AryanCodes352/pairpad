@@ -1,11 +1,95 @@
 import { inviteMember } from './invite'
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type WebSocketRoute } from '@playwright/test'
 
 async function live(page: Page) {
   await expect(page.getByRole('status').filter({ hasText: 'Live' })).toBeVisible()
   await expect(page.locator('.monaco-editor').first()).toBeVisible()
 }
 const code = (page: Page) => page.locator('.monaco-editor .view-lines').first()
+
+test('chat catches up after reconnect and rejoin, with same-account session rotation', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(90000)
+  const peer = await browser.newPage({ baseURL })
+  const headers = { Origin: baseURL!, 'X-Pairpad': '1' }
+  const owner = { name: 'chat_owner', password: crypto.randomUUID() }
+  const editor = { name: 'chat_editor', password: crypto.randomUUID() }
+  for (const [client, data] of [
+    [page, owner],
+    [peer, editor],
+  ] as const)
+    expect((await client.request.post('/api/auth/register', { headers, data })).status()).toBe(201)
+  const chat = (client: Page) => client.getByRole('log')
+  const open = (client: Page) => client.getByRole('button', { name: 'Chat', exact: true }).click()
+  async function send(client: Page, body: string) {
+    await client.getByRole('textbox', { name: 'Message' }).fill(body)
+    await client.getByRole('button', { name: 'Send message' }).click()
+  }
+  let blocked = false
+  let roomSocket: WebSocketRoute | undefined
+  await peer.routeWebSocket(/\/sync\/[a-z0-9-]+$/, (socket) => {
+    if (blocked) socket.close({ code: 1012 })
+    else {
+      roomSocket = socket
+      socket.connectToServer()
+    }
+  })
+  try {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Create Room' }).click()
+    await live(page)
+    await peer.goto(await inviteMember(page, 'editor'))
+    await live(peer)
+    await open(page)
+    await open(peer)
+    await send(peer, 'Before reconnect')
+    await expect(chat(page)).toContainText('Before reconnect')
+
+    blocked = true
+    roomSocket?.close({ code: 1012 })
+    await expect(peer.getByRole('status').filter({ hasText: /^Reconnecting$/ })).toBeVisible()
+    await send(page, 'Persisted during outage')
+    await expect(chat(page)).toContainText('Persisted during outage')
+    blocked = false
+    await live(peer)
+    await expect(chat(peer).getByText('Persisted during outage')).toHaveCount(1)
+
+    expect((await peer.request.post('/api/auth/login', { headers, data: editor })).status()).toBe(
+      204,
+    )
+    await expect
+      .poll(async () => {
+        return chat(peer).getByText('Persisted during outage').count()
+      })
+      .toBe(1)
+    await expect(peer.getByRole('status').filter({ hasText: /^Live$/ })).toBeVisible()
+    await send(peer, 'After rotating session')
+    await expect(chat(page)).toContainText('After rotating session')
+
+    for (let cycle = 1; cycle <= 2; cycle++) {
+      await peer.getByRole('link', { name: 'Leave room' }).click()
+      await expect(page.getByText('1 connected')).toBeVisible()
+      await send(page, 'Between visits ' + cycle)
+      await peer.goto(page.url())
+      await live(peer)
+      await open(peer)
+      await expect(chat(peer).getByText('Between visits ' + cycle)).toHaveCount(1)
+      await send(peer, 'Returned ' + cycle)
+      await expect(chat(page).getByText('Returned ' + cycle)).toHaveCount(1)
+    }
+
+    expect((await peer.request.post('/api/auth/login', { headers, data: owner })).status()).toBe(
+      204,
+    )
+    await expect(peer.getByRole('alert').filter({ hasText: 'Your account changed' })).toBeVisible()
+    await expect(chat(peer)).toHaveCount(0)
+  } finally {
+    await peer.close()
+  }
+})
 
 async function approve(owner: Page, guest: Page) {
   await expect(guest.getByText('viewer', { exact: true })).toBeVisible()

@@ -5,6 +5,7 @@ import { WebSocket } from 'ws'
 import * as Y from 'yjs'
 import * as encoding from 'lib0/encoding'
 import * as sync from 'y-protocols/sync'
+import { workspaceAccountProtocol } from '@pairpad/shared'
 import { connectDatabase } from '../src/database.js'
 import { createApp } from '../src/server.js'
 
@@ -127,6 +128,20 @@ it('enforces membership, origin, immutable owner and viewer read-only access', a
         })
       ).status,
     ).toBe(403)
+  }
+})
+it('keeps an open editor and call from reconnecting under a different room member', async () => {
+  const { owner, room, file, userId } = await fixture()
+  for (const path of ['/sync/' + room + '/' + file, '/call/' + room]) {
+    const ws = new WebSocket(
+      origin.replace('http', 'ws') + path,
+      ['pairpad-test', workspaceAccountProtocol + userId],
+      { origin, headers: { cookie: owner } },
+    )
+    const messages: unknown[] = []
+    ws.on('message', (message) => messages.push(message))
+    expect((await once(ws, 'close'))[0]).toBe(4401)
+    expect(messages).toEqual([])
   }
 })
 it.each([sync.messageYjsSyncStep2, sync.messageYjsUpdate])(

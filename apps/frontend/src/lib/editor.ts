@@ -5,12 +5,14 @@ import 'monaco-editor/esm/vs/basic-languages/cpp/cpp.contribution.js'
 import 'monaco-editor/esm/vs/basic-languages/java/java.contribution.js'
 import 'monaco-editor/esm/vs/basic-languages/python/python.contribution.js'
 import type { Source, Language } from '@pairpad/shared'
+import { workspaceAccountProtocol } from '@pairpad/shared'
 import 'monaco-editor/esm/vs/editor/contrib/find/browser/findController.js'
 import 'monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching.js'
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker.js?worker'
 import { MonacoBinding } from 'y-monaco'
 import { WebsocketProvider } from 'y-websocket'
 import * as Y from 'yjs'
+import { roomDiagnostic } from './diagnostics'
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() }
 monaco.editor.defineTheme('pairpad', {
@@ -38,6 +40,8 @@ export function mountEditor(
   file: Source,
   writable: boolean,
   setStatus: (s: Connection) => void,
+  initialSessionVersion: number,
+  userId: string,
 ) {
   const doc = new Y.Doc()
   const wsUrl = new URL('/sync/' + id, location.href)
@@ -45,6 +49,7 @@ export function mountEditor(
   const provider = new WebsocketProvider(wsUrl.href, file.id, doc, {
     disableBc: true,
     connect: false,
+    protocols: ['pairpad-editor', workspaceAccountProtocol + userId],
   })
   const model = monaco.editor.createModel('', file.language, monaco.Uri.parse('file:///' + file.id))
   model.setEOL(monaco.editor.EndOfLineSequence.LF)
@@ -99,17 +104,32 @@ export function mountEditor(
   provider.on('status', ({ status }: { status: string }) => {
     if (status === 'disconnected') setStatus('Reconnecting')
   })
-  provider.on('closed', () => {
+  let sessionEnded = false
+  let verifiedSession = initialSessionVersion
+  let syncedSession = initialSessionVersion
+  function resumeSession() {
+    if (sessionEnded && verifiedSession > syncedSession) {
+      sessionEnded = false
+      provider.connect()
+    }
+  }
+  provider.on('connection-close', (event: CloseEvent | null) => {
+    if (event) roomDiagnostic('editor', 'socket-closed', { code: event.code })
+  })
+  provider.on('closed', (event: { code: number }) => {
+    sessionEnded = event.code === 4401
     setStatus('Disconnected')
     editor.updateOptions({ readOnly: true })
+    resumeSession()
   })
   let initialized = false
   provider.on('sync', (synced: boolean) => {
     if (!synced) return
+    syncedSession = verifiedSession
     setStatus('Live')
+    editor.updateOptions({ readOnly: !writable })
     if (!initialized) {
       initialized = true
-      editor.updateOptions({ readOnly: !writable })
       if (writable && window.innerWidth > 700) editor.focus()
     }
   })
@@ -117,6 +137,10 @@ export function mountEditor(
   const start = window.setTimeout(() => provider.connect(), 0)
   return {
     read: () => model.getValue(),
+    resumeSession: (version: number) => {
+      verifiedSession = version
+      resumeSession()
+    },
     language: (language: Language) => monaco.editor.setModelLanguage(model, language),
     dispose: () => {
       clearTimeout(start)

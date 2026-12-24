@@ -14,7 +14,7 @@ A private pair-programming workspace with live multi-file editing, room chat, re
 - **Server-enforced permissions** — Owners grant editor or viewer access through expiring single-use invitations. The API and WebSocket server check membership. Revoking access closes live connections.
 - **Recovery** — Automatic and named versions capture all files. Restoring saves a backup and rotates file IDs so stale clients cannot replay edits into restored documents.
 - **Browser execution** — QuickJS runs JavaScript and TypeScript. WebAssembly toolchains run C++, Python and Java in disposable workers. The console supports standard input, diagnostics, output limits and cancellation.
-- **Room calls** — Two members can opt into direct audio or video with WebRTC. Pairpad relays signaling over its authenticated WebSocket connection. Media travels between browsers.
+- **Room media** — An authorized room member sees shared video automatically. Camera and microphone capture require separate actions. Pairpad relays signaling over authenticated WebSockets and media travels directly between browsers.
 - **Production configuration** — One Docker service serves the UI, API and sockets. Neon stores durable state. The local version works offline after installation with embedded PostgreSQL.
 
 ## Architecture
@@ -51,7 +51,7 @@ Register from the account menu to retain a guest room before the seven-day sessi
 
 ## Verification
 
-The WebRTC release (`c96c003`) passed **55 tests** across 36 unit and integration tests, 18 Playwright tests and one production integration test. A separate live check ran for 10 minutes with two independent browser sessions on one network and verified two-way audio and video over WebRTC with secure WebSocket signaling.
+The room media release passed **60 automated tests** across 39 unit and integration tests, 20 Playwright tests and one production integration test. The passive viewing checks cover three separate accounts, multiple viewers, both directions, and rejoining without requesting camera or microphone access. Physical-device testing also passed.
 
 | Command                                   | What it checks                                                                                               |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |

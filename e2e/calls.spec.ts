@@ -1,103 +1,159 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
 import { inviteMember } from './invite'
 import { fakeMediaArgs } from './media-fixture'
 import { mkdirSync } from 'node:fs'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
-async function openCall(page: Page) {
-  await expect(page.getByRole('status').filter({ hasText: /^Live$/ })).toBeVisible()
-  await button(page, 'Audio / video call').click()
-}
-async function observeMedia(page: Page) {
+const video = (page: Page, name: string) =>
+  page.getByRole('group', { name: 'Media from ' + name }).getByLabel('Peer media')
+
+async function observe(page: Page) {
   await page.addInitScript(() => {
+    const peers: RTCPeerConnection[] = []
+    const captures: MediaStreamConstraints[] = []
+    Object.assign(window, { testMedia: { peers, captures } })
     const Peer = window.RTCPeerConnection
     window.RTCPeerConnection = class extends Peer {
       constructor(config?: RTCConfiguration) {
         super(config)
-        Object.assign(window, { testPeer: this })
+        peers.push(this)
       }
+    }
+    const devices = navigator.mediaDevices
+    const getUserMedia = devices.getUserMedia.bind(devices)
+    devices.getUserMedia = (constraints = {}) => {
+      captures.push(constraints)
+      return getUserMedia(constraints)
     }
   })
 }
-async function delayIce(page: Page) {
-  const observations = { candidates: 0, restartAnswers: 0 }
-  await page.routeWebSocket('**/call/**', (browserSocket) => {
-    const server = browserSocket.connectToServer()
-    browserSocket.onMessage((message) => {
-      if (typeof message !== 'string') {
-        server.send(message)
-        return
-      }
-      const signal = JSON.parse(message)
-      if (signal.type === 'ice') {
-        observations.candidates++
-        setTimeout(() => server.send(message), signal.revision === 1 ? 6500 : 100)
-      } else if (signal.type === 'offer' || signal.type === 'answer') {
-        if (signal.type === 'answer' && signal.revision > 1) observations.restartAnswers++
-        // Model a path where all usable candidates arrive after the description.
-        signal.sdp = signal.sdp.replace(/^a=(?:candidate:.*|end-of-candidates)\r?\n/gm, '')
-        server.send(JSON.stringify(signal))
-      } else server.send(message)
-    })
+
+async function mediaState(page: Page) {
+  return page.evaluate(() => {
+    const { testMedia } = window as Window & {
+      testMedia?: { captures: MediaStreamConstraints[]; peers: RTCPeerConnection[] }
+    }
+    if (!testMedia) throw new Error('Missing media observations')
+    return {
+      captures: testMedia.captures.map(({ audio, video }) => ({ audio: !!audio, video: !!video })),
+      peers: testMedia.peers.map((peer) => ({
+        state: peer.connectionState,
+        directions: peer.getTransceivers().map((item) => item.currentDirection),
+        senders: peer.getSenders().filter((sender) => sender.track).length,
+      })),
+    }
   })
-  return observations
 }
 
-test('two opt-in members exchange audio and video, control devices and close on removal', async ({
+async function remoteVideo(page: Page, name: string, expectedContrast: 1 | -1) {
+  await expect(video(page, name)).toBeVisible({ timeout: 35000 })
+  await expect
+    .poll(async () => {
+      const contrast = await video(page, name).evaluate((element: HTMLVideoElement) => {
+        if (!element.videoWidth || !element.currentTime) return 0
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 32
+        const pixels = canvas.getContext('2d')!
+        pixels.drawImage(element, 0, 0, 32, 32)
+        return (
+          pixels.getImageData(16, 8, 1, 1).data[0]! - pixels.getImageData(16, 24, 1, 1).data[0]!
+        )
+      })
+      return contrast * expectedContrast
+    })
+    .toBeGreaterThan(40)
+}
+
+async function register(page: Page, origin: string, name: string) {
+  await observe(page)
+  const response = await page.request.post(origin + '/api/auth/register', {
+    headers: { Origin: origin, 'X-Pairpad': '1' },
+    data: { name, password: crypto.randomUUID() },
+  })
+  expect(response.status()).toBe(201)
+}
+
+async function delayIce(page: Page) {
+  let route: WebSocketRoute | undefined
+  let firstPair: number | undefined
+  const observed = { candidates: 0, restarts: 0 }
+  await page.routeWebSocket('**/call/**', (browserSocket) => {
+    route = browserSocket
+    const server = browserSocket.connectToServer()
+    browserSocket.onMessage((message) => {
+      if (typeof message !== 'string') return server.send(message)
+      const signal = JSON.parse(message)
+      if (signal.type === 'ice') {
+        observed.candidates++
+        firstPair ??= signal.pair
+        if (signal.pair === firstPair && signal.revision === 1) {
+          setTimeout(() => server.send(message), 6500)
+          return
+        }
+      } else if (signal.type === 'offer' || signal.type === 'answer') {
+        if (signal.revision > 1) observed.restarts++
+        signal.sdp = signal.sdp.replace(/^a=(?:candidate:.*|end-of-candidates)\r?\n/gm, '')
+        server.send(JSON.stringify(signal))
+        return
+      }
+      server.send(message)
+    })
+  })
+  return { observed, drop: () => route?.close({ code: 1012 }) }
+}
+
+test('passive viewers receive from either room member and rejoin without capturing devices', async ({
   baseURL,
   playwright,
   channel,
-}, testInfo) => {
-  test.setTimeout(100000)
-  mkdirSync(testInfo.outputDir, { recursive: true })
-  const args = fakeMediaArgs(testInfo.outputDir)
-  const localBrowser = await playwright.chromium.launch({ channel, args })
-  const remoteBrowser = await playwright.chromium.launch({ channel, args })
-  const page = await localBrowser.newPage({ baseURL, permissions: ['camera', 'microphone'] })
-  const ownerSignal = await delayIce(page)
-  await observeMedia(page)
-  await page.goto('/')
-  const home = await page.request.get('/')
-  expect(home.headers()['permissions-policy']).toContain('camera=()')
-  await button(page, 'Create Room').click()
-  const url = await inviteMember(page, 'viewer')
-  const peer = await remoteBrowser.newPage({ permissions: ['camera', 'microphone'] })
-  const peerSignal = await delayIce(peer)
-  await observeMedia(peer)
-  await peer.goto(url)
+}, info) => {
+  test.setTimeout(120000)
+  mkdirSync(info.outputDir, { recursive: true })
+  const browsers = await Promise.all([
+    playwright.chromium.launch({ channel, args: fakeMediaArgs(info.outputDir) }),
+    playwright.chromium.launch({ channel, args: fakeMediaArgs(info.outputDir, true) }),
+  ])
   try {
-    await openCall(page)
-    await openCall(peer)
-    await expect(page.locator('video')).toHaveCount(0)
-    await button(page, 'Join audio and video').click()
-    await expect(page.getByText('Waiting for another room member…')).toBeVisible()
-    await expect(peer.locator('video')).toHaveCount(0)
-    await button(peer, 'Join audio and video').click()
-    for (const p of [page, peer]) {
-      await expect(p.getByText('Call connected')).toBeVisible({ timeout: 30000 })
-      const video = p.getByLabel('Peer media')
-      const play = button(p, 'Play peer media')
-      await expect
-        .poll(async () => {
-          if (await play.isVisible()) await play.click()
-          return video.evaluate((element: HTMLVideoElement) => element.currentTime > 0)
-        })
-        .toBe(true)
-      await expect
-        .poll(() =>
-          video.evaluate((element: HTMLVideoElement) => ({
-            audio: (element.srcObject as MediaStream | null)?.getAudioTracks().length,
-            video: (element.srcObject as MediaStream | null)?.getVideoTracks().length,
-            playing: element.videoWidth > 0 && element.currentTime > 0,
-          })),
-        )
-        .toEqual({ audio: 1, video: 1, playing: true })
+    if (!baseURL) throw new Error('Missing test origin')
+    const options = { baseURL, permissions: ['camera', 'microphone'] }
+    const [owner, editor, viewer] = await Promise.all([
+      browsers[0].newPage(options),
+      browsers[1].newPage(options),
+      browsers[0].newPage(options),
+    ])
+    await Promise.all([
+      register(owner, baseURL, 'room_sender'),
+      register(editor, baseURL, 'room_editor'),
+      register(viewer, baseURL, 'room_viewer'),
+    ])
+    const delayed = await delayIce(editor)
+    await owner.goto('/')
+    expect((await owner.request.get('/')).headers()['permissions-policy']).toContain('camera=()')
+    await button(owner, 'Create Room').click()
+    await editor.goto(await inviteMember(owner, 'editor'))
+    const invitation = await inviteMember(owner, 'viewer')
+    const room = owner.url()
+    await expect(editor.getByText('editor', { exact: true })).toBeVisible()
+    expect((await mediaState(editor)).captures).toEqual([])
+    await button(owner, 'Audio / video call').click()
+    await button(owner, 'Turn on camera').click()
+    await remoteVideo(editor, 'room_sender', -1)
+    await viewer.goto(invitation)
+    await remoteVideo(viewer, 'room_sender', -1)
+    expect((await mediaState(owner)).captures).toEqual([{ audio: false, video: true }])
+    for (const watcher of [editor, viewer]) {
+      const state = await mediaState(watcher)
+      expect(state.captures).toEqual([])
+      expect(state.peers).toEqual([
+        { state: 'connected', directions: ['recvonly', 'recvonly'], senders: 0 },
+      ])
+      await expect(button(watcher, 'Audio / video call')).toHaveAttribute('aria-expanded', 'false')
     }
-    expect(ownerSignal.candidates).toBeGreaterThan(0)
-    expect(peerSignal.candidates).toBeGreaterThan(0)
-    await peer.evaluate(() => {
-      const connection = (window as Window & { testPeer?: RTCPeerConnection }).testPeer
-      if (!connection) throw new Error('Expected the connected test peer.')
+
+    await editor.evaluate(() => {
+      const state = window as Window & { testMedia?: { peers: RTCPeerConnection[] } }
+      const connection = state.testMedia?.peers.find((peer) => peer.connectionState === 'connected')
+      if (!connection) throw new Error('Missing viewer connection')
       Object.defineProperty(connection, 'iceConnectionState', {
         configurable: true,
         get: () => 'failed',
@@ -105,56 +161,93 @@ test('two opt-in members exchange audio and video, control devices and close on 
       connection.dispatchEvent(new Event('iceconnectionstatechange'))
       Reflect.deleteProperty(connection, 'iceConnectionState')
     })
-    await expect.poll(() => peerSignal.restartAnswers).toBeGreaterThan(0)
-    await expect(peer.getByText('Call connected')).toBeVisible()
-    await button(page, 'Mute microphone').click()
-    await button(page, 'Pause camera').click()
-    const stopped = await page
-      .getByLabel('Your media')
-      .evaluate((element: HTMLVideoElement) =>
-        (element.srcObject as MediaStream).getTracks().every((track) => !track.enabled),
+    await expect.poll(() => delayed.observed.restarts).toBeGreaterThan(0)
+    expect(delayed.observed.candidates).toBeGreaterThan(0)
+
+    await button(editor, 'Audio / video call').click()
+    await button(editor, 'Turn on camera').click()
+    await Promise.all([remoteVideo(owner, 'room_editor', 1), remoteVideo(viewer, 'room_editor', 1)])
+    await button(owner, 'Turn off camera').click()
+    await expect(video(viewer, 'room_sender')).toHaveCount(0)
+    await remoteVideo(owner, 'room_editor', 1)
+    await button(owner, 'Turn on camera').click()
+    await remoteVideo(viewer, 'room_sender', -1)
+
+    const beforeReconnect = (await mediaState(editor)).peers.length
+    delayed.drop()
+    await expect
+      .poll(async () => (await mediaState(editor)).peers.length)
+      .toBeGreaterThan(beforeReconnect)
+    await remoteVideo(editor, 'room_sender', -1)
+    await remoteVideo(viewer, 'room_editor', 1)
+    await editor.goto('/')
+    await expect(video(viewer, 'room_editor')).toHaveCount(0)
+    await remoteVideo(viewer, 'room_sender', -1)
+    await editor.goto(room)
+    await remoteVideo(editor, 'room_sender', -1)
+    expect((await mediaState(editor)).captures).toEqual([])
+    await viewer.goto('/')
+    await viewer.goto(room)
+    await remoteVideo(viewer, 'room_sender', -1)
+    expect((await mediaState(viewer)).captures).toEqual([])
+  } finally {
+    await Promise.all(browsers.map((browser) => browser.close()))
+  }
+})
+
+test('microphone is explicit and a passive viewer receives audio without publishing', async ({
+  playwright,
+  channel,
+  baseURL,
+}, info) => {
+  if (!baseURL) throw new Error('Missing test origin')
+  mkdirSync(info.outputDir, { recursive: true })
+  const browser = await playwright.chromium.launch({ channel, args: fakeMediaArgs(info.outputDir) })
+  try {
+    const page = await browser.newPage({ baseURL, permissions: ['microphone', 'camera'] })
+    const viewer = await browser.newPage({ baseURL })
+    await register(page, baseURL, 'audio_sender')
+    await register(viewer, baseURL, 'audio_viewer')
+    await page.goto('/')
+    await button(page, 'Create Room').click()
+    await viewer.goto(await inviteMember(page, 'viewer'))
+    await button(page, 'Audio / video call').click()
+    await button(page, 'Turn on microphone').click()
+    const audio = viewer.getByLabel('Peer audio')
+    await expect(audio).toBeAttached()
+    await expect
+      .poll(() =>
+        viewer.evaluate(async () => {
+          const state = window as Window & { testMedia?: { peers: RTCPeerConnection[] } }
+          const reports = await state.testMedia?.peers[0]?.getStats()
+          return [...(reports?.values() ?? [])].some(
+            (report) =>
+              report.type === 'inbound-rtp' &&
+              report.kind === 'audio' &&
+              report.packetsReceived > 0,
+          )
+        }),
       )
-    expect(stopped).toBe(true)
-    await button(page, 'Unmute microphone').click()
-    await button(page, 'Resume camera').click()
-    await button(page, 'Leave call').click()
-    await expect(peer.getByText('The other participant left the call.')).toBeVisible()
-    await expect(page.getByLabel('Your media')).toHaveCount(0)
-    await expect(peer.getByLabel('Peer media')).toHaveCount(0)
-    await button(page, 'Join audio').click()
-    await expect(page.getByText('Waiting for another room member…')).toBeVisible()
-    await button(peer, 'Join audio').click()
-    for (const p of [page, peer]) {
-      await expect(p.getByText('Call connected')).toBeVisible({ timeout: 30000 })
-      const media = p.getByLabel('Peer media')
-      await expect
-        .poll(() =>
-          media.evaluate((element: HTMLVideoElement) =>
-            (element.srcObject as MediaStream | null)?.getTracks().map((track) => track.kind),
-          ),
-        )
-        .toEqual(['audio'])
-      await expect
-        .poll(() =>
-          p.evaluate(async () => {
-            const connection = (window as Window & { testPeer?: RTCPeerConnection }).testPeer
-            const stats = await connection?.getStats()
-            return Array.from(stats?.values() ?? []).some(
-              (report) =>
-                report.type === 'inbound-rtp' &&
-                report.kind === 'audio' &&
-                report.packetsReceived > 0,
-            )
-          }),
-        )
-        .toBe(true)
-    }
+      .toBe(true)
+    expect((await mediaState(viewer)).captures).toEqual([])
+    expect((await mediaState(page)).captures).toEqual([{ audio: true, video: false }])
+    await expect(viewer.getByLabel('Peer media')).toHaveCount(0)
+    await button(page, 'Turn on camera').click()
+    await remoteVideo(viewer, 'audio_sender', -1)
+    await button(page, 'Turn off camera').click()
+    await expect(viewer.getByLabel('Peer media')).toHaveCount(0)
+    await expect(audio).toBeAttached()
+    expect((await mediaState(viewer)).peers).toHaveLength(1)
+    await button(page, 'Turn off microphone').click()
+    await expect(audio).toHaveCount(0)
+    await button(page, 'Turn on microphone').click()
+    await expect(audio).toBeAttached()
     await button(page, 'People').click()
     await button(page, 'Remove').click()
     await button(page, 'Confirm removal').click()
-    await expect(page.getByText('The other participant left the call.')).toBeVisible()
-    await expect(peer.getByRole('alert').filter({ hasText: 'Access removed' })).toBeVisible()
+    await expect(viewer.getByRole('alert').filter({ hasText: 'Access removed' })).toBeVisible()
+    await expect(audio).toHaveCount(0)
   } finally {
-    await Promise.all([remoteBrowser.close(), localBrowser.close()])
+    await browser.close()
   }
 })

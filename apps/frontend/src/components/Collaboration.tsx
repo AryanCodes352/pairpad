@@ -101,7 +101,13 @@ export function People({ room, online, path, close }: PanelProps) {
   )
 }
 
-export function Chat({ room, online, path, close }: PanelProps) {
+export function Chat({
+  room,
+  online,
+  path,
+  close,
+  refresh,
+}: PanelProps & { refresh: () => Promise<void> }) {
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -112,7 +118,7 @@ export function Chat({ room, online, path, close }: PanelProps) {
   }, [last])
   async function send(e: FormEvent) {
     e.preventDefault()
-    if (!draft.trim() || busy) return
+    if (!online || !draft.trim() || busy) return
     setBusy(true)
     setError('')
     try {
@@ -120,9 +126,13 @@ export function Chat({ room, online, path, close }: PanelProps) {
       setDraft('')
     } catch (err) {
       setError(message(err))
+      return
     } finally {
       setBusy(false)
     }
+    void refresh().catch(() => {
+      // The room channel also reconciles persisted chat on notification or reconnect.
+    })
   }
   return (
     <aside className="side-panel" aria-label="Room chat">

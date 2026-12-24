@@ -10,7 +10,13 @@ import {
 } from 'y-protocols/awareness'
 import * as encoding from 'lib0/encoding'
 import * as decoding from 'lib0/decoding'
-import { roomPattern, canEdit, callPulseMs } from '@pairpad/shared'
+import {
+  roomPattern,
+  canEdit,
+  callPulseMs,
+  callHeartbeatTimeoutMs,
+  workspaceAccountProtocol,
+} from '@pairpad/shared'
 import type { Database } from './database.js'
 import { createCalls } from './calls.js'
 
@@ -157,7 +163,7 @@ type Peer = {
   expires: number
   fileId?: string
   call: boolean
-  alive: boolean
+  lastPong: number
 }
 
 export function attachSync(
@@ -193,13 +199,16 @@ export function attachSync(
     pending.set(roomId, timer)
   }
 
-  function notify(roomId: string, refresh = true) {
+  function notify(roomId: string, refresh = true, pulse = false) {
     const targets = [...peers].filter(
       ([client, p]) =>
         !p.call && !p.fileId && p.roomId === roomId && client.readyState === WebSocket.OPEN,
     )
-    const payload = JSON.stringify({ count: targets.length, refresh })
-    for (const [client] of targets) client.send(payload)
+    const payload = JSON.stringify({ count: targets.length, refresh, pulse })
+    for (const [client] of targets) {
+      if (client.bufferedAmount > 64 * 1024) client.terminate()
+      else client.send(payload)
+    }
   }
   function revoke(match: (p: Peer) => boolean, code: number) {
     for (const [client, peer] of peers) {
@@ -237,6 +246,13 @@ export function attachSync(
         return
       }
       const { userId, digest, expiresAt } = session
+      const protocols =
+        req.headers['sec-websocket-protocol']?.split(',').map((value) => value.trim()) ?? []
+      const account = protocols.find((value) => value.startsWith(workspaceAccountProtocol))
+      if (account && account !== workspaceAccountProtocol + userId) {
+        client.close(4401)
+        return
+      }
       const member = await db.membership.findUnique({
         where: { roomId_userId: { roomId, userId } },
       })
@@ -266,11 +282,11 @@ export function attachSync(
         userId,
         digest,
         expires: expiresAt.getTime(),
-        alive: true,
+        lastPong: Date.now(),
       }
       peers.set(client, peer)
       client.on('pong', () => {
-        peer.alive = true
+        peer.lastPong = Date.now()
       })
       client.once('close', () => {
         if (peers.delete(client) && !fileId && !callPath) notify(roomId, false)
@@ -282,7 +298,14 @@ export function attachSync(
           () => peers.has(client) && peer.expires > Date.now(),
         )
       } else if (callPath) {
-        calls.join(client, roomId, userId, () => peers.has(client) && peer.expires > Date.now())
+        const instance = protocols.find((value) => /^call-instance\.[a-f0-9-]{36}$/.test(value))
+        calls.join(
+          client,
+          roomId,
+          userId,
+          () => peers.has(client) && peer.expires > Date.now(),
+          instance,
+        )
       } else {
         client.on('message', () => client.close(1003))
         notify(roomId, false)
@@ -300,14 +323,16 @@ export function attachSync(
   })
   const ping = setInterval(() => {
     calls.pulse()
+    const rooms = new Set<string>()
     for (const [client, p] of peers) {
-      if (p.call) continue
-      if (!p.alive) client.terminate()
+      if (p.call || client.readyState !== WebSocket.OPEN) continue
+      if (Date.now() - p.lastPong > callHeartbeatTimeoutMs) client.terminate()
       else {
-        p.alive = false
         client.ping()
+        if (!p.fileId) rooms.add(p.roomId)
       }
     }
+    for (const room of rooms) notify(room, false, true)
   }, callPulseMs)
   const tick = setInterval(() => {
     revoke((p) => p.expires <= Date.now(), 4401)

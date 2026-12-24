@@ -17,7 +17,7 @@ import { RoomCall } from './components/RoomCall'
 import './workspace.css'
 
 export default function Workspace({ id, token }: { id: string; token?: string }) {
-  const { room, path, refresh, online, error, count } = useWorkspace(id, token)
+  const { room, path, refresh, online, error, count, sessionVersion } = useWorkspace(id, token)
   const [files, setFiles] = useState(() => innerWidth >= 900)
   const [panel, setPanel] = useState<'chat' | 'people'>()
   const [status, setStatus] = useState<Connection>('Connecting')
@@ -171,7 +171,7 @@ export default function Workspace({ id, token }: { id: string; token?: string })
           )}
         </Button>
       </div>
-      <RoomCall key={id} roomId={id} />
+      <RoomCall key={id} roomId={id} userId={room.userId} members={room.members} />
       <div className="work-area relative flex min-h-0 flex-1 overflow-hidden">
         {(files || panel) && (
           <button
@@ -199,8 +199,10 @@ export default function Workspace({ id, token }: { id: string; token?: string })
           <EditorPane
             ref={editor}
             roomId={id}
+            userId={room.userId}
             file={active}
             writable={editable}
+            sessionVersion={sessionVersion}
             onStatus={setStatus}
           />
           <Console
@@ -211,7 +213,7 @@ export default function Workspace({ id, token }: { id: string; token?: string })
           />
         </div>
         {panel === 'people' && <People {...shared} />}
-        {panel === 'chat' && <Chat {...shared} />}
+        {panel === 'chat' && <Chat {...shared} refresh={refresh} />}
       </div>
       <footer className="flex flex-wrap items-center gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground">
         <i className={live ? 'online' : 'offline'} />

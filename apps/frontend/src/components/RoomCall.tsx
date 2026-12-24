@@ -1,210 +1,267 @@
-import { useEffect, useRef, useState } from 'react'
-import { Mic, MicOff, PhoneOff, Video, VideoOff } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Mic, MicOff, Video, VideoOff } from 'lucide-react'
+import type { WorkspaceState } from '@pairpad/shared'
 import { Button } from './ui/button'
-
 import { startRoomCall } from '../lib/roomCall'
+import type { LocalMedia } from '../lib/callPeer'
 
-type Call = { stream?: MediaStream; signaling?: ReturnType<typeof startRoomCall> }
-
-function release(call: Call, notify = false) {
-  call.signaling?.stop(notify)
-  call.stream?.getTracks().forEach((track) => track.stop())
+type Device = keyof LocalMedia
+type Call = {
+  tracks: LocalMedia
+  pending: Set<Device>
+  signaling?: ReturnType<typeof startRoomCall>
 }
+type Feed = { userId: string; stream: MediaStream }
 
 function Media({ stream, local }: { stream?: MediaStream; local?: boolean }) {
   const video = useRef<HTMLVideoElement>(null)
   const audio = useRef<HTMLAudioElement>(null)
-  const [blocked, setBlocked] = useState(false)
+  const [pictureBlocked, setPictureBlocked] = useState(false)
+  const [soundBlocked, setSoundBlocked] = useState(false)
+  const videoTrack = stream?.getVideoTracks()[0]
+  const audioTrack = local ? undefined : stream?.getAudioTracks()[0]
   useEffect(() => {
-    if (!stream || !video.current) return
+    if (!videoTrack || !video.current) return
     const picture = video.current
-    const sound = audio.current
     let active = true
-    picture.srcObject = stream
-    if (stream.getVideoTracks().length) void picture.play().catch(() => {})
-    setBlocked(false)
-    if (sound && stream.getAudioTracks().length) {
-      sound.srcObject = stream
-      void sound.play().catch(() => {
-        if (active) setBlocked(true)
-      })
-    }
+    picture.srcObject = new MediaStream([videoTrack])
+    setPictureBlocked(false)
+    void picture.play().catch(() => {
+      if (active) setPictureBlocked(true)
+    })
     return () => {
       active = false
       picture.srcObject = null
-      if (sound) sound.srcObject = null
     }
-  }, [stream])
-
-  if (!stream) return null
+  }, [videoTrack])
+  useEffect(() => {
+    if (!audioTrack || !audio.current) return
+    const sound = audio.current
+    let active = true
+    sound.srcObject = new MediaStream([audioTrack])
+    setSoundBlocked(false)
+    void sound.play().catch(() => {
+      if (active) setSoundBlocked(true)
+    })
+    return () => {
+      active = false
+      sound.srcObject = null
+    }
+  }, [audioTrack])
+  if (!videoTrack && !audioTrack) return null
   return (
     <div className="min-w-0 flex-1">
-      <video
-        className="aspect-video max-h-32 w-full rounded bg-black object-contain"
-        hidden={!stream.getVideoTracks().length}
-        ref={video}
-        autoPlay
-        playsInline
-        muted
-        aria-label={local ? 'Your media' : 'Peer media'}
-      />
-      {!local && <audio ref={audio} autoPlay aria-label="Peer audio" />}
-      {blocked && (
+      {videoTrack && (
+        <video
+          className="aspect-video max-h-32 w-full rounded bg-black object-contain"
+          ref={video}
+          autoPlay
+          playsInline
+          muted
+          aria-label={local ? 'Your media' : 'Peer media'}
+        />
+      )}
+      {audioTrack && <audio ref={audio} autoPlay aria-label="Peer audio" />}
+      {((videoTrack && pictureBlocked) || (audioTrack && soundBlocked)) && (
         <Button
           size="sm"
           onClick={() => {
+            void video.current
+              ?.play()
+              .then(() => setPictureBlocked(false))
+              .catch(() => {})
             void audio.current
               ?.play()
-              .then(() => setBlocked(false))
+              .then(() => setSoundBlocked(false))
               .catch(() => {})
           }}
         >
-          Play peer media
+          {local ? 'Play camera preview' : 'Play peer media'}
         </Button>
       )}
     </div>
   )
 }
 
-export function RoomCall({ roomId }: { roomId: string }) {
+export function RoomCall({
+  roomId,
+  userId,
+  members,
+}: {
+  roomId: string
+  userId: string
+  members: WorkspaceState['members']
+}) {
   const active = useRef<Call | null>(null)
   const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [status, setStatus] = useState('')
-  const [local, setLocal] = useState<MediaStream>()
-  const [remote, setRemote] = useState<MediaStream>()
-  const [muted, setMuted] = useState(false)
-  const [cameraOff, setCameraOff] = useState(false)
+  const [available, setAvailable] = useState(false)
+  const [status, setStatus] = useState('Connecting to room media…')
+  const [local, setLocal] = useState<LocalMedia>({})
+  const [pending, setPending] = useState<Device[]>([])
+  const [error, setError] = useState('')
+  const [feeds, setFeeds] = useState<Map<number, Feed>>(() => new Map())
+  const preview = useMemo(() => local.video && new MediaStream([local.video]), [local.video])
 
-  useEffect(
-    () => () => {
-      if (active.current) release(active.current, true)
+  useEffect(() => {
+    const call: Call = { tracks: {}, pending: new Set() }
+    active.current = call
+    function release() {
+      if (active.current !== call) return
       active.current = null
-    },
-    [],
-  )
+      for (const track of Object.values(call.tracks)) track.stop()
+    }
+    const timer = window.setTimeout(() => {
+      if (!window.RTCPeerConnection || !window.isSecureContext) {
+        setStatus('Room media requires a supported browser and HTTPS or localhost.')
+        return
+      }
+      call.signaling = startRoomCall(roomId, userId, {
+        status: setStatus,
+        remote: (pair, sender, stream) => {
+          if (active.current !== call) return
+          setFeeds((previous) => {
+            const next = new Map(previous)
+            if (stream) next.set(pair, { userId: sender, stream })
+            else next.delete(pair)
+            return next
+          })
+        },
+        end: (message) => {
+          release()
+          setAvailable(false)
+          setLocal({})
+          setPending([])
+          setFeeds(new Map())
+          setStatus(message)
+        },
+      })
+      setAvailable(true)
+    }, 0)
+    return () => {
+      clearTimeout(timer)
+      release()
+      call.signaling?.stop(true)
+    }
+  }, [roomId, userId])
 
-  function end(text: string, notify = false) {
-    const call = active.current
-    active.current = null
-    if (call) release(call, notify)
-    setBusy(false)
-    setLocal(undefined)
-    setRemote(undefined)
-    setStatus(text)
+  function update(call: Call, kind: Device, track?: MediaStreamTrack) {
+    call.tracks[kind]?.stop()
+    call.tracks = { ...call.tracks, [kind]: track }
+    setLocal(call.tracks)
+    call.signaling?.setMedia(call.tracks)
   }
 
-  async function join(video: boolean) {
-    if (active.current) return
-    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
-      setStatus('Calls require a supported browser and HTTPS or localhost.')
+  async function toggle(kind: Device) {
+    const call = active.current
+    if (!call?.signaling || call.pending.has(kind)) return
+    setError('')
+    if (call.tracks[kind]) {
+      update(call, kind)
       return
     }
-    const call: Call = {}
-    active.current = call
-    const isActive = () => active.current === call
-    setBusy(true)
-    setMuted(false)
-    setCameraOff(!video)
-    setStatus('Waiting for device permission…')
-
+    call.pending.add(kind)
+    setPending([...call.pending])
+    const device = kind === 'video' ? 'camera' : 'microphone'
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true },
-        video: video
-          ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20, max: 24 } }
-          : false,
-      })
-      if (!isActive()) {
+      const stream = await navigator.mediaDevices.getUserMedia(
+        kind === 'video'
+          ? {
+              video: {
+                width: { ideal: 640 },
+                height: { ideal: 360 },
+                frameRate: { ideal: 20, max: 24 },
+              },
+            }
+          : { audio: { echoCancellation: true } },
+      )
+      if (active.current !== call) {
         stream.getTracks().forEach((track) => track.stop())
         return
       }
-      call.stream = stream
-      setLocal(stream)
-      setStatus('Connecting to call signaling…')
-      call.signaling = startRoomCall(roomId, stream, {
-        status: setStatus,
-        remote: setRemote,
-        end,
-      })
-    } catch (error) {
-      if (isActive())
-        end(
-          error instanceof DOMException && error.name === 'NotAllowedError'
-            ? 'Camera or microphone permission was denied.'
-            : 'Could not open the requested devices. Check your microphone or try audio only.',
+      const track = stream.getTracks().find((item) => item.kind === kind)
+      if (!track || track.readyState === 'ended') throw new Error('Capture unavailable')
+      update(call, kind, track)
+      track.addEventListener(
+        'ended',
+        () => {
+          if (active.current === call && call.tracks[kind] === track) update(call, kind)
+        },
+        { once: true },
+      )
+    } catch (reason) {
+      if (active.current === call) {
+        setError(
+          reason instanceof DOMException && reason.name === 'NotAllowedError'
+            ? 'Permission denied for your ' + device + '. You can still watch other room members.'
+            : 'Could not use your ' + device + '. Check your device and try again.',
         )
+      }
+    } finally {
+      call.pending.delete(kind)
+      if (active.current === call) setPending([...call.pending])
     }
   }
 
   return (
-    <div className="border-b bg-card px-3 py-2">
+    <section className="border-b bg-card px-3 py-2" aria-label="Room media">
       <button className="text-sm font-medium" aria-expanded={open} onClick={() => setOpen(!open)}>
         Audio / video call
       </button>
       {open && (
-        <section className="mt-2 grid gap-2" aria-label="Room call">
+        <div className="mt-2 grid gap-2">
           <p className="text-xs text-muted-foreground" role="status">
-            {status ||
-              'Two room members can join. Media is sent directly and shared only after you join.'}
+            {status}
           </p>
-          {busy ? (
-            <div className="flex flex-wrap gap-2">
-              {local && (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-pressed={muted}
-                    onClick={() => {
-                      local.getAudioTracks().forEach((track) => {
-                        track.enabled = muted
-                      })
-                      setMuted(!muted)
-                    }}
-                  >
-                    {muted ? <MicOff /> : <Mic />} {muted ? 'Unmute microphone' : 'Mute microphone'}
-                  </Button>
-                  {!!local.getVideoTracks().length && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-pressed={cameraOff}
-                      onClick={() => {
-                        local.getVideoTracks().forEach((track) => {
-                          track.enabled = cameraOff
-                        })
-                        setCameraOff(!cameraOff)
-                      }}
-                    >
-                      {cameraOff ? <VideoOff /> : <Video />}{' '}
-                      {cameraOff ? 'Resume camera' : 'Pause camera'}
-                    </Button>
-                  )}
-                </>
-              )}
-              <Button size="sm" variant="outline" onClick={() => end('You left the call.', true)}>
-                <PhoneOff /> Leave call
-              </Button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={() => void join(false)}>
-                <Mic /> Join audio
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => void join(true)}>
-                <Video /> Join audio and video
-              </Button>
-            </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!available || pending.includes('video')}
+              onClick={() => void toggle('video')}
+            >
+              {local.video ? <VideoOff /> : <Video />}
+              {local.video ? 'Turn off camera' : 'Turn on camera'}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!available || pending.includes('audio')}
+              onClick={() => void toggle('audio')}
+            >
+              {local.audio ? <MicOff /> : <Mic />}
+              {local.audio ? 'Turn off microphone' : 'Turn on microphone'}
+            </Button>
+          </div>
+          {error && (
+            <p className="text-xs text-primary" role="alert">
+              {error}
+            </p>
           )}
-          {(local || remote) && (
-            <div className="flex max-w-md gap-2">
-              {local?.getVideoTracks().length ? <Media stream={local} local /> : null}
-              <Media stream={remote} />
-            </div>
-          )}
-        </section>
+        </div>
       )}
-    </div>
+      {(local.video || feeds.size > 0) && (
+        <div className="mt-2 flex max-h-48 flex-wrap gap-2 overflow-auto" aria-label="Live media">
+          {preview && (
+            <div className="w-44 max-w-full">
+              <Media stream={preview} local />
+            </div>
+          )}
+          {[...feeds].map(([pair, { userId: sender, stream }]) => {
+            const name = members.find((member) => member.id === sender)?.name ?? 'Room member'
+            return (
+              <div
+                key={pair}
+                className="w-44 max-w-full"
+                role="group"
+                aria-label={'Media from ' + name}
+              >
+                <p className="truncate text-xs text-muted-foreground">{name}</p>
+                <Media stream={stream} />
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </section>
   )
 }

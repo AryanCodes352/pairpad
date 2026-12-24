@@ -17,10 +17,11 @@ export async function observeCall(page) {
   })
   await page.addInitScript(() => {
     const NativePeer = globalThis.RTCPeerConnection
+    globalThis.verifiedCalls = []
     globalThis.RTCPeerConnection = class extends NativePeer {
       constructor(configuration) {
         super(configuration)
-        globalThis.verifiedCall = this
+        globalThis.verifiedCalls.push(this)
       }
     }
   })
@@ -30,7 +31,14 @@ export async function observeCall(page) {
 export async function soakCall(pages, signals) {
   async function sample(page) {
     return page.getByLabel('Peer media').evaluate(async (video) => {
-      const peer = globalThis.verifiedCall
+      const peer = globalThis.verifiedCalls.find(
+        (connection) =>
+          connection.connectionState !== 'closed' &&
+          connection
+            .getTransceivers()
+            .some((transceiver) => transceiver.currentDirection === 'recvonly'),
+      )
+      if (!peer) throw new Error('Missing receiving peer')
       const reports = await peer.getStats()
       const canvas = globalThis.document.createElement('canvas')
       canvas.width = canvas.height = 32

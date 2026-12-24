@@ -38,6 +38,8 @@ npm run test:production
 
 Set `PAIRPAD_CALL_SOAK=1` for the ten-minute call check. It runs two independent Chromium sessions through the production TLS proxy and checks signaling heartbeats, both peers' inbound audio and decoded video, and the other camera's frame pattern. It uses synthetic test devices and the same temporary PostgreSQL database as the production test.
 
+For a device check, use a disposable HTTPS test copy and two distinct test accounts. Connect a computer on Wi-Fi and a phone on mobile data. Enable the computer's camera and verify that the phone displays it without interacting with the media controls or requesting device permission. Repeat with the phone publishing. Leave and reopen the room on the phone while the computer is sharing and verify that the feed returns. Briefly disable mobile data and send a chat message from the computer. Restore data and check that the phone receives both the feed and the missed message. Record device and browser versions, network types and any status message. Keep credentials, invitations and camera images out of the record.
+
 ## Browser runtime assets
 
 The frontend build fetches public, checksum-pinned runtime assets without an account. Assets are served from the same origin at `/runtimes/`. They are used only when a run requests that language. The build inputs and hashes are in [runtimes.mjs](../apps/frontend/scripts/runtimes.mjs).

@@ -21,7 +21,7 @@ Removing a member immediately closes their room and editor connections. Revoke a
 
 ## Room calls
 
-Open **Audio / video call** and choose **Join audio** or **Join audio and video**. Both people must join and grant any required browser permissions. A call supports two members, including viewers. Use **Mute microphone**, **Pause camera**, or **Leave call** during the call. Pausing the camera stops sending video frames from it while keeping the device available to resume. Leaving stops capture and closes the connection. Select **Play peer media** if the browser blocks autoplay.
+Video from other room members appears automatically, including for viewers. Open **Audio / video call** only if you want to share your own devices. **Turn on camera** and **Turn on microphone** request each device separately. Turning off either device releases it and leaves incoming media available. Leaving the room stops local sharing and playback. Select **Play peer media** if the browser blocks playback, such as audio before any interaction.
 
 Calls need HTTPS or localhost. Audio and video travel directly between participants over encrypted WebRTC. Peers may learn one another's IP addresses. Pairpad relays setup messages without recording media or saving call setup data. Some networks require a TURN relay, which this free deployment does not provide.
 
