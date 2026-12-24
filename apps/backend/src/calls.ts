@@ -5,6 +5,7 @@ type State = { participants: Participant[]; answered: boolean; offered: boolean 
 
 export function createCalls() {
   const rooms = new Map<string, State>()
+  const endings = new Map<WebSocket, () => void>()
   const send = (socket: WebSocket, message: object) => {
     if (socket.readyState === WebSocket.OPEN && socket.bufferedAmount <= 64 * 1024)
       socket.send(JSON.stringify(message))
@@ -21,13 +22,18 @@ export function createCalls() {
     const position = state.participants.length
     rooms.set(room, state)
     state.participants.push({ socket, userId })
-    socket.once('close', () => {
+    function endPair() {
       if (rooms.get(room) !== state) return
       rooms.delete(room)
       for (const peer of state.participants) {
-        if (peer.socket !== socket) peer.socket.close(4000)
+        endings.delete(peer.socket)
+        if (peer.socket === socket) continue
+        send(peer.socket, { type: 'ended' })
+        peer.socket.close(4000)
       }
-    })
+    }
+    endings.set(socket, endPair)
+    socket.once('close', endPair)
     let windowStart = Date.now()
     let messages = 0
     socket.on('message', (data, binary) => {
@@ -48,6 +54,11 @@ export function createCalls() {
         const signal: unknown = JSON.parse(data.toString())
         if (!signal || typeof signal !== 'object') throw new Error()
         const { type, sdp } = signal as Record<string, unknown>
+        if (type === 'leave') {
+          endPair()
+          socket.close(4000)
+          return
+        }
         if (!peer || typeof sdp !== 'string' || !sdp.startsWith('v=0') || sdp.length > 24000)
           throw new Error()
         if (type === 'offer' && position === 0 && !state.offered) state.offered = true
@@ -66,5 +77,5 @@ export function createCalls() {
       send(state.participants[0]!.socket, { type: 'paired', initiator: true })
     }
   }
-  return { join }
+  return { join, revoke: (socket: WebSocket) => endings.get(socket)?.() }
 }

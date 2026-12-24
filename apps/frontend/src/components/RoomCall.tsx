@@ -4,6 +4,7 @@ import { Button } from './ui/button'
 
 type Signal =
   | { type: 'waiting' }
+  | { type: 'ended' }
   | { type: 'paired'; initiator: boolean }
   | { type: 'offer' | 'answer'; sdp: string }
 
@@ -15,10 +16,12 @@ type Call = {
   timeout?: number
 }
 
-function release(call: Call) {
+function release(call: Call, notify = false) {
   call.abort.abort()
   clearTimeout(call.timeout)
   call.peer?.close()
+  if (notify && call.socket?.readyState === WebSocket.OPEN)
+    call.socket.send(JSON.stringify({ type: 'leave' }))
   call.socket?.close()
   call.stream?.getTracks().forEach((track) => track.stop())
 }
@@ -99,16 +102,16 @@ export function RoomCall({ roomId }: { roomId: string }) {
 
   useEffect(
     () => () => {
-      if (active.current) release(active.current)
+      if (active.current) release(active.current, true)
       active.current = null
     },
     [],
   )
 
-  function end(text: string) {
+  function end(text: string, notify = false) {
     const call = active.current
     active.current = null
-    if (call) release(call)
+    if (call) release(call, notify)
     setBusy(false)
     setLocal(undefined)
     setRemote(undefined)
@@ -170,7 +173,9 @@ export function RoomCall({ roomId }: { roomId: string }) {
         void (async () => {
           if (!isActive()) return
           const signal = JSON.parse(data) as Signal
-          if (signal.type === 'waiting') {
+          if (signal.type === 'ended') {
+            end('The other participant left the call.')
+          } else if (signal.type === 'waiting') {
             clearTimeout(call.timeout)
             setStatus('Waiting for another room member…')
             call.timeout = window.setTimeout(() => end('No one joined the call.'), 120000)
@@ -265,7 +270,7 @@ export function RoomCall({ roomId }: { roomId: string }) {
                   )}
                 </>
               )}
-              <Button size="sm" variant="outline" onClick={() => end('You left the call.')}>
+              <Button size="sm" variant="outline" onClick={() => end('You left the call.', true)}>
                 <PhoneOff /> Leave call
               </Button>
             </div>

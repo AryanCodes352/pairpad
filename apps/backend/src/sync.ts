@@ -205,6 +205,7 @@ export function attachSync(
     for (const [client, peer] of peers) {
       if (match(peer)) {
         peers.delete(client)
+        if (peer.call) calls.revoke(client)
         client.close(code)
         if (!peer.fileId && !peer.call) notify(peer.roomId, false)
       }

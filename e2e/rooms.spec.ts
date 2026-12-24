@@ -109,12 +109,17 @@ test('simultaneous edits converge and a separate room stays isolated', async ({
   await other.goto('/')
   await other.getByRole('button', { name: 'Create Room' }).click()
   await live(other)
-  const append = async (client: Page, word: string) => {
+  const editBoundary = async (client: Page, key: 'Home' | 'End', word: string) => {
     await code(client).click()
-    await client.keyboard.press('ControlOrMeta+End')
+    await client.keyboard.press('ControlOrMeta+' + key)
     await client.keyboard.insertText(word)
   }
-  await Promise.all([append(page, 'north'), append(guest, 'south')])
+  // Exercise concurrent, disjoint edits. A cursor inside an incoming edit can
+  // legitimately interleave the two words when both writers use the same boundary.
+  await Promise.all([
+    editBoundary(page, 'Home', '// north\n'),
+    editBoundary(guest, 'End', '\n// south'),
+  ])
   for (const client of [page, guest]) {
     await expect(code(client)).toContainText('north')
     await expect(code(client)).toContainText('south')
