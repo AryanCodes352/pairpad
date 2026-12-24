@@ -19,6 +19,29 @@ async function observeMedia(page: Page) {
     }
   })
 }
+async function delayIce(page: Page) {
+  const observations = { candidates: 0, restartAnswers: 0 }
+  await page.routeWebSocket('**/call/**', (browserSocket) => {
+    const server = browserSocket.connectToServer()
+    browserSocket.onMessage((message) => {
+      if (typeof message !== 'string') {
+        server.send(message)
+        return
+      }
+      const signal = JSON.parse(message)
+      if (signal.type === 'ice') {
+        observations.candidates++
+        setTimeout(() => server.send(message), signal.revision === 1 ? 6500 : 100)
+      } else if (signal.type === 'offer' || signal.type === 'answer') {
+        if (signal.type === 'answer' && signal.revision > 1) observations.restartAnswers++
+        // Model a path where all usable candidates arrive after the description.
+        signal.sdp = signal.sdp.replace(/^a=(?:candidate:.*|end-of-candidates)\r?\n/gm, '')
+        server.send(JSON.stringify(signal))
+      } else server.send(message)
+    })
+  })
+  return observations
+}
 
 test('two opt-in members exchange audio and video, control devices and close on removal', async ({
   baseURL,
@@ -31,6 +54,7 @@ test('two opt-in members exchange audio and video, control devices and close on 
   const localBrowser = await playwright.chromium.launch({ channel, args })
   const remoteBrowser = await playwright.chromium.launch({ channel, args })
   const page = await localBrowser.newPage({ baseURL, permissions: ['camera', 'microphone'] })
+  const ownerSignal = await delayIce(page)
   await observeMedia(page)
   await page.goto('/')
   const home = await page.request.get('/')
@@ -38,6 +62,7 @@ test('two opt-in members exchange audio and video, control devices and close on 
   await button(page, 'Create Room').click()
   const url = await inviteMember(page, 'viewer')
   const peer = await remoteBrowser.newPage({ permissions: ['camera', 'microphone'] })
+  const peerSignal = await delayIce(peer)
   await observeMedia(peer)
   await peer.goto(url)
   try {
@@ -68,6 +93,19 @@ test('two opt-in members exchange audio and video, control devices and close on 
         )
         .toEqual({ audio: 1, video: 1, playing: true })
     }
+    expect(ownerSignal.candidates).toBeGreaterThan(0)
+    expect(peerSignal.candidates).toBeGreaterThan(0)
+    await peer.evaluate(() => {
+      const connection = (window as Window & { testPeer: RTCPeerConnection }).testPeer
+      Object.defineProperty(connection, 'iceConnectionState', {
+        configurable: true,
+        get: () => 'failed',
+      })
+      connection.dispatchEvent(new Event('iceconnectionstatechange'))
+      Reflect.deleteProperty(connection, 'iceConnectionState')
+    })
+    await expect.poll(() => peerSignal.restartAnswers).toBeGreaterThan(0)
+    await expect(peer.getByText('Call connected')).toBeVisible()
     await button(page, 'Mute microphone').click()
     await button(page, 'Pause camera').click()
     const stopped = await page

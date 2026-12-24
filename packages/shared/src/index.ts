@@ -1,4 +1,5 @@
 export * from './workspace.ts'
+export * from './call.ts'
 export interface RoomInfo {
   id: string
 }

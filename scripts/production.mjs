@@ -21,6 +21,7 @@ import { createProxyServer } from 'http-proxy-3'
 import { chromium, expect } from '@playwright/test'
 import { WebSocket } from 'ws'
 import { fakeMediaArgs } from '../e2e/media-fixture.ts'
+import { observeCall, soakCall } from './call-soak.mjs'
 
 const host = '127.0.0.1'
 async function listen(server) {
@@ -230,12 +231,16 @@ test('production · TLS PostgreSQL, secure browser sessions, WSS and restart', a
   cleanup.push(() => browser.close())
   const remoteBrowser = await chromium.launch({
     channel,
-    args: fakeMediaArgs(dir),
+    args: fakeMediaArgs(dir, true),
   })
   cleanup.push(() => remoteBrowser.close())
   const options = { ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } }
   const page = await browser.newPage(options)
   const peer = await remoteBrowser.newPage(options)
+  const callSignals =
+    process.env.PAIRPAD_CALL_SOAK === '1'
+      ? await Promise.all([page, peer].map(observeCall))
+      : undefined
   const sockets = []
   const errors = []
   for (const p of [page, peer]) {
@@ -303,6 +308,7 @@ test('production · TLS PostgreSQL, secure browser sessions, WSS and restart', a
       .toBeGreaterThan(0)
     await expect.poll(() => media.evaluate((element) => element.videoWidth)).toBeGreaterThan(0)
   }
+  if (callSignals) await soakCall([page, peer], callSignals)
   await button(page, 'Leave call').click()
   await expect(peer.getByText('The other participant left the call.')).toBeVisible()
   for (const p of [page, peer]) await button(p, 'Audio / video call').click()

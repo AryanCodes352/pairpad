@@ -10,7 +10,7 @@ import {
 } from 'y-protocols/awareness'
 import * as encoding from 'lib0/encoding'
 import * as decoding from 'lib0/decoding'
-import { roomPattern, canEdit } from '@pairpad/shared'
+import { roomPattern, canEdit, callPulseMs } from '@pairpad/shared'
 import type { Database } from './database.js'
 import { createCalls } from './calls.js'
 
@@ -299,14 +299,16 @@ export function attachSync(
     waiting.add(task)
   })
   const ping = setInterval(() => {
+    calls.pulse()
     for (const [client, p] of peers) {
+      if (p.call) continue
       if (!p.alive) client.terminate()
       else {
         p.alive = false
         client.ping()
       }
     }
-  }, 15000)
+  }, callPulseMs)
   const tick = setInterval(() => {
     revoke((p) => p.expires <= Date.now(), 4401)
     for (const [id, file] of files) {

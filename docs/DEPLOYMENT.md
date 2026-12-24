@@ -36,6 +36,8 @@ npm run build
 npm run test:production
 ```
 
+Set `PAIRPAD_CALL_SOAK=1` for the ten-minute call check. It runs two independent Chromium sessions through the production TLS proxy and checks signaling heartbeats, both peers' inbound audio and decoded video, and the other camera's frame pattern. It uses synthetic test devices and the same temporary PostgreSQL database as the production test.
+
 ## Browser runtime assets
 
 The frontend build fetches public, checksum-pinned runtime assets without an account. Assets are served from the same origin at `/runtimes/`. They are used only when a run requests that language. The build inputs and hashes are in [runtimes.mjs](../apps/frontend/scripts/runtimes.mjs).

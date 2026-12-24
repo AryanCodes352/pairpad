@@ -2,63 +2,37 @@ import { useEffect, useRef, useState } from 'react'
 import { Mic, MicOff, PhoneOff, Video, VideoOff } from 'lucide-react'
 import { Button } from './ui/button'
 
-type Signal =
-  | { type: 'waiting' }
-  | { type: 'ended' }
-  | { type: 'paired'; initiator: boolean }
-  | { type: 'offer' | 'answer'; sdp: string }
+import { startRoomCall } from '../lib/roomCall'
 
-type Call = {
-  abort: AbortController
-  stream?: MediaStream
-  socket?: WebSocket
-  peer?: RTCPeerConnection
-  timeout?: number
-}
+type Call = { stream?: MediaStream; signaling?: ReturnType<typeof startRoomCall> }
 
 function release(call: Call, notify = false) {
-  call.abort.abort()
-  clearTimeout(call.timeout)
-  call.peer?.close()
-  if (notify && call.socket?.readyState === WebSocket.OPEN)
-    call.socket.send(JSON.stringify({ type: 'leave' }))
-  call.socket?.close()
+  call.signaling?.stop(notify)
   call.stream?.getTracks().forEach((track) => track.stop())
-}
-
-function gather(peer: RTCPeerConnection, signal: AbortSignal) {
-  if (signal.aborted || peer.iceGatheringState === 'complete') return Promise.resolve()
-  return new Promise<void>((resolve) => {
-    function finish() {
-      clearTimeout(timer)
-      peer.removeEventListener('icegatheringstatechange', changed)
-      signal.removeEventListener('abort', finish)
-      resolve()
-    }
-    function changed() {
-      if (peer.iceGatheringState === 'complete') finish()
-    }
-    const timer = window.setTimeout(finish, 5500)
-    peer.addEventListener('icegatheringstatechange', changed)
-    signal.addEventListener('abort', finish, { once: true })
-  })
 }
 
 function Media({ stream, local }: { stream?: MediaStream; local?: boolean }) {
   const video = useRef<HTMLVideoElement>(null)
+  const audio = useRef<HTMLAudioElement>(null)
   const [blocked, setBlocked] = useState(false)
   useEffect(() => {
     if (!stream || !video.current) return
-    const element = video.current
+    const picture = video.current
+    const sound = audio.current
     let active = true
-    element.srcObject = stream
+    picture.srcObject = stream
+    if (stream.getVideoTracks().length) void picture.play().catch(() => {})
     setBlocked(false)
-    void element.play().catch(() => {
-      if (active) setBlocked(true)
-    })
+    if (sound && stream.getAudioTracks().length) {
+      sound.srcObject = stream
+      void sound.play().catch(() => {
+        if (active) setBlocked(true)
+      })
+    }
     return () => {
       active = false
-      element.srcObject = null
+      picture.srcObject = null
+      if (sound) sound.srcObject = null
     }
   }, [stream])
 
@@ -67,17 +41,19 @@ function Media({ stream, local }: { stream?: MediaStream; local?: boolean }) {
     <div className="min-w-0 flex-1">
       <video
         className="aspect-video max-h-32 w-full rounded bg-black object-contain"
+        hidden={!stream.getVideoTracks().length}
         ref={video}
         autoPlay
         playsInline
-        muted={local}
+        muted
         aria-label={local ? 'Your media' : 'Peer media'}
       />
+      {!local && <audio ref={audio} autoPlay aria-label="Peer audio" />}
       {blocked && (
         <Button
           size="sm"
           onClick={() => {
-            void video.current
+            void audio.current
               ?.play()
               .then(() => setBlocked(false))
               .catch(() => {})
@@ -124,7 +100,7 @@ export function RoomCall({ roomId }: { roomId: string }) {
       setStatus('Calls require a supported browser and HTTPS or localhost.')
       return
     }
-    const call: Call = { abort: new AbortController() }
+    const call: Call = {}
     active.current = call
     const isActive = () => active.current === call
     setBusy(true)
@@ -145,75 +121,12 @@ export function RoomCall({ roomId }: { roomId: string }) {
       }
       call.stream = stream
       setLocal(stream)
-      const url = new URL('/call/' + roomId, location.href)
-      url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-      const socket = new WebSocket(url)
-      call.socket = socket
-      call.timeout = window.setTimeout(() => end('Call signaling timed out.'), 12000)
-      const fail = () => {
-        if (isActive()) end('Could not establish a direct call. This network may require a relay.')
-      }
-      socket.onclose = ({ code }) => {
-        if (!isActive()) return
-        if (code === 4409) end('A call already has two participants or is open in another tab.')
-        else if (code === 4403 || code === 4401) end('Your call access ended.')
-        else if (code === 4000) end('The other participant left the call.')
-        else end('Call signaling disconnected. Join again to reconnect.')
-      }
-
-      async function localDescription(peer: RTCPeerConnection, type: 'offer' | 'answer') {
-        const description = type === 'offer' ? await peer.createOffer() : await peer.createAnswer()
-        await peer.setLocalDescription(description)
-        await gather(peer, call.abort.signal)
-        if (isActive() && socket.readyState === WebSocket.OPEN && peer.localDescription)
-          socket.send(JSON.stringify({ type, sdp: peer.localDescription.sdp }))
-      }
-
-      socket.onmessage = ({ data }) => {
-        void (async () => {
-          if (!isActive()) return
-          const signal = JSON.parse(data) as Signal
-          if (signal.type === 'ended') {
-            end('The other participant left the call.')
-          } else if (signal.type === 'waiting') {
-            clearTimeout(call.timeout)
-            setStatus('Waiting for another room member…')
-            call.timeout = window.setTimeout(() => end('No one joined the call.'), 120000)
-          } else if (signal.type === 'paired') {
-            clearTimeout(call.timeout)
-            setStatus('Connecting directly…')
-            call.timeout = window.setTimeout(fail, 25000)
-            const peer = new RTCPeerConnection({
-              iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }],
-            })
-            call.peer = peer
-            peer.onconnectionstatechange = () => {
-              if (!isActive()) return
-              if (peer.connectionState === 'connected') {
-                clearTimeout(call.timeout)
-                setStatus('Call connected')
-              } else if (peer.connectionState === 'failed') fail()
-              else if (peer.connectionState === 'disconnected') {
-                clearTimeout(call.timeout)
-                setStatus('Call connection interrupted…')
-                call.timeout = window.setTimeout(fail, 8000)
-              }
-            }
-            const received = new MediaStream()
-            peer.ontrack = (event) => {
-              received.addTrack(event.track)
-              if (isActive()) setRemote(received)
-            }
-            stream.getTracks().forEach((track) => peer.addTrack(track, stream))
-            // An audio-only caller can still receive video from their peer.
-            if (!video && signal.initiator) peer.addTransceiver('video', { direction: 'recvonly' })
-            if (signal.initiator) await localDescription(peer, 'offer')
-          } else if (call.peer) {
-            await call.peer.setRemoteDescription(signal)
-            if (signal.type === 'offer') await localDescription(call.peer, 'answer')
-          }
-        })().catch(fail)
-      }
+      setStatus('Connecting to call signaling…')
+      call.signaling = startRoomCall(roomId, stream, {
+        status: setStatus,
+        remote: setRemote,
+        end,
+      })
     } catch (error) {
       if (isActive())
         end(

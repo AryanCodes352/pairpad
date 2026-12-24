@@ -90,7 +90,9 @@ Sources and licenses are listed in [the runtime manifest](../apps/frontend/scrip
 
 ## Room calls
 
-Room calls use authenticated `/call/:roomId` WebSockets. The server keeps two opt-in slots per room and forwards a bounded SDP offer and answer only between those slots. It shares the room membership, session, origin, ping and revocation checks with editor sockets. Signal payloads are transient and no SDP or media is logged or persisted. The first participant offers, the second answers, and either departure closes the pair. Camera and microphone permissions are available only to the same-origin room document.
+Room calls use authenticated `/call/:roomId` WebSockets with two opt-in slots per room. The server forwards bounded SDP and trickled ICE candidates only between those slots. Negotiation revisions prevent delayed candidates from contaminating a restarted ICE session. Candidates queue until the matching remote description is available. The first participant controls offers, including bounded ICE restarts when either peer loses its media path. Either departure or loss of room access closes the pair.
+
+A call-specific application heartbeat uses a 15-second interval and a 75-second grace period. A responsive participant can wait for a peer without a fixed two-minute cutoff. Remote picture plays muted on its own video element, while the audio element handles sound and browser autoplay restrictions. Signal payloads are transient and no SDP, candidates or media are logged or persisted. Camera and microphone permissions are available only to the same-origin room document.
 
 The browsers use [free Cloudflare STUN](https://developers.cloudflare.com/realtime/turn/faq/) for address discovery and send audio and video directly over encrypted WebRTC. IP addresses may be visible to the other participant. There is no media relay or managed calling service.
 
