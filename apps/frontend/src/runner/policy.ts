@@ -1,10 +1,21 @@
+import type { Language } from '@pairpad/shared'
+
 export const maxCharacters = 8192
 export const maxLines = 100
 export const maxSource = 128 * 1024
+export const maxStdin = 16 * 1024
 export const timeout = 1500
-export type Command = { language: 'typescript' | 'javascript'; code: string; interactive: boolean }
+export type Command = {
+  language: Language
+  code: string
+  filename: string
+  stdin: string
+  interactive: boolean
+}
 export type Output = { kind: 'log' | 'error' | 'warn' | 'result' | 'command'; text: string }
-export type Response = { ready: true } | { ready: false; lines: Output[]; reset: boolean }
+export type Phase = 'loading' | 'compiling' | 'running'
+export type Response =
+  { ready: true } | { ready: false; lines: Output[]; reset: boolean } | { phase: Phase }
 export class OutputBuffer {
   lines: Output[] = []
   remaining = maxCharacters

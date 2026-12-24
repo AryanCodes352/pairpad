@@ -9,13 +9,17 @@ export default tseslint.config(
       '**/dist/**',
       '**/.data/**',
       '**/generated/**',
+      'apps/frontend/public/runtimes/**',
       'coverage/**',
       'test-results/**',
       'playwright-report/**',
     ],
   },
   js.configs.recommended,
-  { files: ['scripts/*.mjs'], languageOptions: { globals: globals.node } },
+  {
+    files: ['scripts/*.mjs', 'apps/frontend/scripts/*.mjs'],
+    languageOptions: { globals: globals.node },
+  },
   ...tseslint.configs.recommended,
   { rules: { '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }] } },
   {

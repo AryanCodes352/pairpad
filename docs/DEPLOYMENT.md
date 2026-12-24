@@ -36,6 +36,18 @@ npm run build
 npm run test:production
 ```
 
+## Browser runtime assets
+
+The frontend build fetches public, checksum-pinned runtime assets without an account. Assets are served from the same origin at `/runtimes/`. They are used only when a run requests that language. The build inputs and hashes are in [runtimes.mjs](../apps/frontend/scripts/runtimes.mjs).
+
+- Clang/LLD and the WASI sysroot come from [YoWASP](https://github.com/YoWASP/clang), distributed with LLVM's [Apache 2.0 license with LLVM exceptions](https://llvm.org/LICENSE.txt). The installed browser WASI shim is separately licensed under [Apache 2.0 or MIT](https://github.com/bjorn3/browser_wasi_shim).
+- [CPython 3.13.11](https://github.com/python/cpython/tree/v3.13.11) uses the [PSF license](https://github.com/python/cpython/blob/v3.13.11/LICENSE). The pinned archive comes from the [CPython WASI build project](https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.13.11).
+- Java uses [teavm-javac](https://github.com/konsoletyper/teavm-javac) and its Apache-licensed [browser distribution](https://github.com/petrpravda/teavm-compilation-example/tree/c1a40116a32f6da23f6d0470da0026996fea41dc/public/vendor/teavm-javac). Its bundled javac derives from OpenJDK under the [GPLv2 with Classpath Exception](https://openjdk.org/legal/gplv2+ce.html).
+
+The first uncached C++ run downloads about 104 MB of compiler and sysroot assets. Python downloads about 14 MB. Browser caches can reuse those assets, but Render counts delivery toward the workspace bandwidth allowance.
+
+## Production smoke test
+
 The test creates an isolated cluster and one-day TLS certificate under the system temp directory. It supplies its own random password, loopback ports and connection URLs. It boots the compiled service with production settings behind a local TLS proxy. Only the disposable browser profiles accept the self-signed HTTPS certificate. It verifies migrations on fresh and repeated startup, rejected origins, secure cookies, WSS collaboration, the TypeScript runner, chat and recovery after both tabs leave and the server restarts. Set `PAIRPAD_SCREENSHOTS=1` to refresh the README images with synthetic accounts.
 
 With a Docker engine, build from the repository root and check the runtime user and production startup guard.

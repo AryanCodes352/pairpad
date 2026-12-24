@@ -12,6 +12,7 @@ import * as encoding from 'lib0/encoding'
 import * as decoding from 'lib0/decoding'
 import { roomPattern, canEdit } from '@pairpad/shared'
 import type { Database } from './database.js'
+import { createCalls } from './calls.js'
 
 import { sessionFor, sameOrigin, type Queue } from './security.js'
 
@@ -155,6 +156,7 @@ type Peer = {
   digest: string
   expires: number
   fileId?: string
+  call: boolean
   alive: boolean
 }
 
@@ -165,6 +167,7 @@ export function attachSync(
   checkpoint: (roomId: string) => Promise<void>,
 ) {
   const wss = new WebSocketServer({ server, maxPayload: 1024 * 1024 })
+  const calls = createCalls()
   const files = new Map<string, LiveFile>()
   const peers = new Map<WebSocket, Peer>()
   const waiting = new Set<Promise<void>>()
@@ -192,7 +195,8 @@ export function attachSync(
 
   function notify(roomId: string, refresh = true) {
     const targets = [...peers].filter(
-      ([client, p]) => !p.fileId && p.roomId === roomId && client.readyState === WebSocket.OPEN,
+      ([client, p]) =>
+        !p.call && !p.fileId && p.roomId === roomId && client.readyState === WebSocket.OPEN,
     )
     const payload = JSON.stringify({ count: targets.length, refresh })
     for (const [client] of targets) client.send(payload)
@@ -202,7 +206,7 @@ export function attachSync(
       if (match(peer)) {
         peers.delete(client)
         client.close(code)
-        if (!peer.fileId) notify(peer.roomId, false)
+        if (!peer.fileId && !peer.call) notify(peer.roomId, false)
       }
     }
   }
@@ -217,7 +221,8 @@ export function attachSync(
       return
     }
     const path = req.url?.match(/^\/sync\/([^/?]+)(?:\/([a-f0-9-]{36}))?$/)
-    const roomId = path?.[1],
+    const callPath = req.url?.match(/^\/call\/([^/?]+)$/)
+    const roomId = path?.[1] ?? callPath?.[1],
       fileId = path?.[2]
     if (!roomId || !roomPattern.test(roomId)) {
       client.close(4400)
@@ -253,13 +258,21 @@ export function attachSync(
         files.set(fileId, file)
       }
       if (client.readyState !== WebSocket.OPEN) return
-      const peer = { roomId, fileId, userId, digest, expires: expiresAt.getTime(), alive: true }
+      const peer = {
+        roomId,
+        fileId,
+        call: !!callPath,
+        userId,
+        digest,
+        expires: expiresAt.getTime(),
+        alive: true,
+      }
       peers.set(client, peer)
       client.on('pong', () => {
         peer.alive = true
       })
       client.once('close', () => {
-        if (peers.delete(client) && !fileId) notify(roomId, false)
+        if (peers.delete(client) && !fileId && !callPath) notify(roomId, false)
       })
       if (file) {
         file.join(
@@ -267,6 +280,8 @@ export function attachSync(
           canEdit(member.role),
           () => peers.has(client) && peer.expires > Date.now(),
         )
+      } else if (callPath) {
+        calls.join(client, roomId, userId, () => peers.has(client) && peer.expires > Date.now())
       } else {
         client.on('message', () => client.close(1003))
         notify(roomId, false)

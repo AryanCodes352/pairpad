@@ -105,6 +105,7 @@ test('browser sandbox runs TypeScript and JS, maintains a local REPL and denies 
   await expect(output).not.toContainText('42')
   await page.getByLabel('Language', { exact: true }).selectOption('javascript')
   await expect(page.getByLabel('Language', { exact: true })).toHaveValue('javascript')
+  await live(page)
   await edit(
     page,
     `console.log("JS", 6*7);
@@ -116,11 +117,6 @@ fetch('/runner-probe')`,
   await expect(output).toContainText('true')
   await expect(output).toContainText('ReferenceError')
   expect(requests).toEqual([])
-  for (const lang of ['java', 'python', 'cpp']) {
-    await page.getByLabel('Language', { exact: true }).selectOption(lang)
-    await expect(page.getByText(/execution unavailable/)).toBeVisible()
-    await expect(btn(page, 'Run')).toHaveCount(0)
-  }
 })
 
 test('timeouts, stop, output limits, errors and subsequent execution', async ({ page }) => {

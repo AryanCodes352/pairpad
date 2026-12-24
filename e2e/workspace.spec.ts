@@ -46,10 +46,6 @@ test('multiple files, all language modes, chat history and live permission chang
   await expect(view(guest)).toContainText('Pairpad')
   await guest.getByTitle('experiment.py', { exact: true }).click()
   await expect(view(guest)).toContainText('12345')
-  for (const language of ['cpp', 'java', 'javascript', 'typescript', 'python']) {
-    await page.getByLabel('Language').selectOption(language)
-    await expect(guest.getByLabel('Language')).toHaveValue(language)
-  }
   await button(page, 'Rename experiment.py').click()
   await dialog.getByLabel('File name').fill('result.py')
   await button(page, 'Rename file').click()

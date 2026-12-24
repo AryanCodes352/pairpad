@@ -20,6 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createProxyServer } from 'http-proxy-3'
 import { chromium, expect } from '@playwright/test'
 import { WebSocket } from 'ws'
+import { fakeMediaArgs } from '../e2e/media-fixture.ts'
 
 const host = '127.0.0.1'
 async function listen(server) {
@@ -222,11 +223,19 @@ test('production · TLS PostgreSQL, secure browser sessions, WSS and restart', a
   const channel =
     process.env.PLAYWRIGHT_CHANNEL ??
     (existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe') ? 'chrome' : undefined)
-  const browser = await chromium.launch({ channel })
+  const browser = await chromium.launch({
+    channel,
+    args: fakeMediaArgs(dir),
+  })
   cleanup.push(() => browser.close())
+  const remoteBrowser = await chromium.launch({
+    channel,
+    args: fakeMediaArgs(dir),
+  })
+  cleanup.push(() => remoteBrowser.close())
   const options = { ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } }
   const page = await browser.newPage(options)
-  const peer = await browser.newPage(options)
+  const peer = await remoteBrowser.newPage(options)
   const sockets = []
   const errors = []
   for (const p of [page, peer]) {
@@ -277,6 +286,26 @@ test('production · TLS PostgreSQL, secure browser sessions, WSS and restart', a
     throw new Error('Invitation navigation failed')
   })
   await live(peer)
+  for (const p of [page, peer]) {
+    await p.context().grantPermissions(['camera', 'microphone'])
+    await button(p, 'Audio / video call').click()
+    await button(p, 'Join audio and video').click()
+  }
+  for (const p of [page, peer]) {
+    await expect(p.getByText('Call connected')).toBeVisible({ timeout: 30000 })
+    const media = p.getByLabel('Peer media')
+    const play = button(p, 'Play peer media')
+    await expect
+      .poll(async () => {
+        if (await play.isVisible()) await play.click()
+        return media.evaluate((element) => element.currentTime)
+      })
+      .toBeGreaterThan(0)
+    await expect.poll(() => media.evaluate((element) => element.videoWidth)).toBeGreaterThan(0)
+  }
+  await button(page, 'Leave call').click()
+  await expect(peer.getByText('The other participant left the call.')).toBeVisible()
+  for (const p of [page, peer]) await button(p, 'Audio / video call').click()
   assert.ok(peer.url() === room)
   assert.ok(sockets.length >= 4 && sockets.every((url) => url.startsWith('wss://')))
   await insert(
@@ -329,6 +358,18 @@ test('production · TLS PostgreSQL, secure browser sessions, WSS and restart', a
   await live(peer)
   await insert(peer, '\n// after restart')
   await expect(source(page)).toContainText('after restart')
+  for (const [language, filename] of [
+    ['cpp', 'main.cpp'],
+    ['python', 'main.py'],
+    ['java', 'Main.java'],
+  ]) {
+    await page.getByLabel('Language', { exact: true }).selectOption(language)
+    await expect(page).toHaveTitle(filename + ' · Pairpad')
+    await live(page)
+    await button(page, 'Run').click()
+    await expect(button(page, 'Run')).toBeVisible({ timeout: 120000 })
+    await expect(page.getByLabel('Console output')).toContainText('Hello, World!')
+  }
   assert.deepEqual(errors, [])
   await stopAgain()
 })

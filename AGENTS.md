@@ -5,7 +5,7 @@
 - Work from the repository root using npm workspaces. Keep one root lockfile. Install package-specific dependencies with `npm install <package> -w @pairpad/frontend` or the equivalent backend command.
 - Preserve the zero-cost local path. Do not introduce required paid APIs, cloud accounts or subscriptions.
 - Maintain the single-instance Render Free and Neon Free target. Never publish, apply the Blueprint, change cloud accounts or enable billing without explicit approval. Keep code execution browser-only.
-- Keep untrusted code in QuickJS inside a dedicated browser worker. Never evaluate it in a host JavaScript realm. Preserve worker CSP, no guest network or import capabilities, independent termination, heap and output budgets. Test both dev and preview behavior.
+- Run untrusted code in a dedicated browser worker through QuickJS, WASI or TeaVM. Never evaluate submitted code in a host JavaScript realm. Keep runtime downloads pinned, preserve worker CSP, restrict guest imports and host capabilities, and enforce deadlines, output limits and worker termination. Test development, preview and production serving.
 - Keep invitation tokens out of logs and persistence. Redeem atomically, enforce room, recipient, role and expiry, and require owner checks on invitation creation, revocation, member removal and restoration.
 - Preserve a checkpoint before restoring. Rotate file IDs to reject stale Yjs writes. Verify multi-browser recovery, history after restart and room isolation.
 - Never commit credentials, room contents, local database files, generated Prisma clients, builds or browser traces. Document configuration in `.env.example` using placeholders.

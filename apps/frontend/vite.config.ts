@@ -7,12 +7,18 @@ const headers: Connect.NextHandleFunction = (req, res, next) => {
   res.setHeader('Referrer-Policy', 'no-referrer')
   res.setHeader('X-Frame-Options', 'DENY')
   res.setHeader('X-Content-Type-Options', 'nosniff')
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+  res.setHeader(
+    'Permissions-Policy',
+    /^\/room\/[^/?]+\/?(?:\?|$)/.test(req.url ?? '')
+      ? 'camera=(self), microphone=(self), geolocation=()'
+      : 'camera=(), microphone=(), geolocation=()',
+  )
   const worker = req.url?.split('?')[0]?.includes('runner.worker')
+  const toolchain = req.url?.split('?')[0]?.includes('toolchain.worker')
   res.setHeader(
     'Content-Security-Policy',
-    worker
-      ? "default-src 'none'; connect-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'none'"
+    worker || toolchain
+      ? `default-src 'none'; connect-src ${toolchain ? "'self'" : "'none'"}; script-src 'self' 'wasm-unsafe-eval'; worker-src 'none'`
       : "base-uri 'self'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; worker-src 'self' blob:",
   )
   next()
@@ -56,6 +62,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/api': { target: api, changeOrigin: false },
         '/sync': { target: api, ws: true, changeOrigin: false },
+        '/call': { target: api, ws: true, changeOrigin: false },
       },
     },
   }

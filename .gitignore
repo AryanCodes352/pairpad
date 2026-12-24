@@ -5,6 +5,7 @@ coverage/
 .env.*
 !.env.example
 .data/
+apps/frontend/public/runtimes/
 apps/backend/src/generated/
 playwright-report/
 test-results/

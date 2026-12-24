@@ -7,6 +7,9 @@ import {
   roomPattern,
   validFilename,
   isLanguage,
+  inferLanguage,
+  starterCode,
+  starterNames,
   canEdit,
   type Role,
 } from '@pairpad/shared'
@@ -181,6 +184,39 @@ export function rooms(db: Database, run: Queue, hub: ReturnType<typeof attachSyn
       res.status(create ? 201 : 200).json(file)
     })
   router.post('/:id/files', writeFile(true))
+  router.put(
+    '/:id/files/starter/:language',
+    requireRole('editor', async ({ roomId }, req, res) => {
+      const language = req.params.language
+      if (!isLanguage(language)) throw new HttpError(400, 'Choose a supported language.')
+      const files = await db.sourceFile.findMany({
+        where: { roomId },
+        orderBy: { createdAt: 'asc' },
+        select: fileFields,
+      })
+      const desired = starterNames[language]
+      const candidates = files.filter(
+        (file) => file.language === language && inferLanguage(file.name) === language,
+      )
+      const existing = candidates.find((file) => file.name === desired) ?? candidates[0]
+      if (existing) {
+        res.json(existing)
+        return
+      }
+      if (files.length >= 40) throw new HttpError(409, 'A room can have up to 40 files.')
+      const names = new Set(files.map((file) => file.name.toLowerCase()))
+      const dot = desired.lastIndexOf('.')
+      let name = desired
+      for (let index = 2; names.has(name.toLowerCase()); index++)
+        name = desired.slice(0, dot) + index + desired.slice(dot)
+      const file = await db.sourceFile.create({
+        data: { roomId, language, name, snapshot: seed(starterCode(language, name)) },
+        select: fileFields,
+      })
+      hub.schedule(roomId)
+      res.status(201).json(file)
+    }),
+  )
   router.patch('/:id/files/:file', writeFile(false))
   router.delete(
     '/:id/files/:file',

@@ -13,6 +13,7 @@
 !apps/frontend/index.html
 !apps/frontend/vite.config.ts
 !apps/frontend/public/**
+!apps/frontend/scripts/*.mjs
 !apps/frontend/src/**
 !packages/shared/package.json
 !packages/shared/tsconfig.json
@@ -24,3 +25,4 @@ apps/backend/src/generated
 **/*.pfx
 **/node_modules
 **/.data
+apps/frontend/public/runtimes

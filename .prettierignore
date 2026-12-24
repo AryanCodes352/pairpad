@@ -6,3 +6,4 @@ apps/backend/src/generated
 playwright-report
 test-results
 package-lock.json
+apps/frontend/public/runtimes

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Files as FilesIcon, LogOut, UsersRound, MessageSquare, LockKeyhole } from 'lucide-react'
-import { canEdit, languages, type Language } from '@pairpad/shared'
+import { canEdit, languages, type Language, type Source } from '@pairpad/shared'
 import { Brand } from './components/Brand'
 import { Button } from './components/ui/button'
 import { AccountMenu } from './components/AccountMenu'
@@ -13,6 +13,7 @@ import type { Connection } from './lib/editor'
 import { HistoryDialog } from './components/History'
 import { InviteDialog } from './components/Invite'
 import { Console } from './components/Console'
+import { RoomCall } from './components/RoomCall'
 import './workspace.css'
 
 export default function Workspace({ id, token }: { id: string; token?: string }) {
@@ -23,6 +24,7 @@ export default function Workspace({ id, token }: { id: string; token?: string })
   const [selected, setSelected] = useState(() => sessionStorage.getItem('file:' + id))
   const editor = useRef<{ read: () => string }>(null)
   const [warning, setWarning] = useState('')
+  const [switching, setSwitching] = useState(false)
   const [lastRead, setRead] = useState<number>()
   const latest = room?.messages.at(-1)?.id ?? 0
   const active = room?.files.find((f) => f.id === selected) ?? room?.files[0]
@@ -64,13 +66,17 @@ export default function Workspace({ id, token }: { id: string; token?: string })
     if (innerWidth < 900) setFiles(false)
   }
   async function language(language: Language) {
-    if (!active) return
+    if (!active || switching || active.language === language) return
     setWarning('')
+    setSwitching(true)
     try {
-      await api(path + '/files/' + active.id, 'PATCH', { name: active.name, language })
+      const file = await api<Source>(path + '/files/starter/' + language, 'PUT')
       await refresh()
+      choose(file.id)
     } catch (err) {
       setWarning(message(err))
+    } finally {
+      setSwitching(false)
     }
   }
   if (error || !room || !active)
@@ -130,7 +136,7 @@ export default function Workspace({ id, token }: { id: string; token?: string })
         </span>
         <div className="ml-auto">
           <LanguageSelect
-            disabled={!editable || !ready}
+            disabled={!editable || !live || switching}
             value={active.language}
             onChange={language}
           />
@@ -165,6 +171,7 @@ export default function Workspace({ id, token }: { id: string; token?: string })
           )}
         </Button>
       </div>
+      <RoomCall key={id} roomId={id} />
       <div className="work-area relative flex min-h-0 flex-1 overflow-hidden">
         {(files || panel) && (
           <button

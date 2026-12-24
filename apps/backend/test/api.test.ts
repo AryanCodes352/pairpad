@@ -67,6 +67,49 @@ describe('Pairpad API with embedded PostgreSQL', () => {
     expect((await fetch(url + '/api/rooms/invalid')).status).toBe(400)
     expect((await fetch(url + '/api/rooms/0000-0000-0000')).status).toBe(401)
   })
+  it('rejects signaling from unauthenticated and cross-origin sockets', async () => {
+    for (const [origin, code] of [
+      [url, 4401],
+      ['https://other.invalid', 4403],
+    ] as const) {
+      const socket = new WebSocket(url.replace('http', 'ws') + '/call/0000-0000-0000', { origin })
+      expect((await once(socket, 'close'))[0]).toBe(code)
+    }
+  })
+  it('creates one shared language starter and leaves existing documents intact', async () => {
+    const headers = { Origin: url, 'X-Pairpad': '1' }
+    const session = await fetch(url + '/api/auth/guest', { method: 'POST', headers })
+    const cookie = session.headers.get('set-cookie')!.split(';')[0]!
+    const response = await fetch(url + '/api/rooms', {
+      method: 'POST',
+      headers: { ...headers, cookie },
+    })
+    const { id } = await response.json()
+    const starter = url + '/api/rooms/' + id + '/files/starter/java'
+    expect((await fetch(starter, { method: 'PUT', headers })).status).toBe(401)
+    const request = () => fetch(starter, { method: 'PUT', headers: { ...headers, cookie } })
+    const results = await Promise.all([request(), request()])
+    expect(results.map((res) => res.status).sort()).toEqual([200, 201])
+    const [first, second] = await Promise.all(results.map((res) => res.json()))
+    expect(first).toEqual(second)
+    expect(first).toMatchObject({ name: 'Main.java', language: 'java' })
+    const files = await database.db.sourceFile.findMany({
+      where: { roomId: id },
+      orderBy: { name: 'asc' },
+    })
+    expect(files).toHaveLength(2)
+    for (const file of files) {
+      const document = new Y.Doc()
+      try {
+        Y.applyUpdate(document, file.snapshot)
+        const code = document.getText('code').toString()
+        if (file.name === 'index.ts') expect(code).toBe(initialCode)
+        else expect(code).toContain('System.out.println("Hello, World!")')
+      } finally {
+        document.destroy()
+      }
+    }
+  })
   it.each([
     ['bad', 4400],
     ['0000-0000-0000', 4401],

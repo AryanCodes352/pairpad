@@ -5,6 +5,7 @@ import {
   OutputBuffer,
   maxSource,
   maxCharacters,
+  maxStdin,
   timeout,
   type Command,
   type Response,
@@ -20,6 +21,14 @@ async function start() {
   vm.runtime.setMaxStackSize(512 * 1024)
   let deadline = Infinity
   let output = new OutputBuffer()
+  let input: string[] = []
+  let nextLine = 0
+  const readLine = vm.newFunction('readline', () => {
+    const line = input[nextLine++]
+    return line === undefined ? vm.null : vm.newString(line)
+  })
+  vm.setProp(vm.global, 'readline', readLine)
+  readLine.dispose()
   const expired = () => performance.now() >= deadline
   vm.runtime.setInterruptHandler(() => expired() || output.exceeded)
   const consoleObject = vm.newObject()
@@ -65,9 +74,13 @@ async function start() {
       if (
         typeof data.code !== 'string' ||
         data.code.length > maxSource ||
+        typeof data.stdin !== 'string' ||
+        data.stdin.length > maxStdin ||
         !['typescript', 'javascript'].includes(data.language)
       )
         throw new Error('Unsupported input.')
+      input = data.stdin ? data.stdin.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n') : []
+      nextLine = 0
       const code =
         data.language === 'typescript'
           ? transform(data.code, { transforms: ['typescript'], disableESTransforms: true }).code

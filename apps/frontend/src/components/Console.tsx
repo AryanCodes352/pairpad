@@ -5,6 +5,7 @@ import { languages } from '@pairpad/shared'
 import { Button } from './ui/button'
 import {
   maxSource,
+  maxStdin,
   timeout,
   maxLines,
   maxCharacters,
@@ -18,12 +19,14 @@ export function Console({ file, code, live }: { file: Source; code: () => string
   const [open, setOpen] = useState(false)
   const [running, setRunning] = useState(false)
   const [input, setInput] = useState('')
+  const [stdin, setStdin] = useState('')
+  const [phase, setPhase] = useState('')
   const [lines, setLines] = useState<Output[]>([])
   const active = useRef<Runtime | null>(null)
   const end = useRef<HTMLDivElement>(null)
   const commands = useRef<string[]>([])
   const cursor = useRef(0)
-  const enabled = file.language === 'typescript' || file.language === 'javascript'
+  const repl = file.language === 'typescript' || file.language === 'javascript'
   function destroy() {
     const current = active.current
     active.current = null
@@ -54,7 +57,7 @@ export function Console({ file, code, live }: { file: Source; code: () => string
   }
   function evaluate(source: string, interactive: boolean) {
     const language = file.language
-    if (running || (language !== 'typescript' && language !== 'javascript')) return
+    if (running || (interactive && !repl)) return
     setOpen(true)
     if (source.length > maxSource) {
       append({ kind: 'error', text: 'Source exceeds the 131,072-character limit.' })
@@ -66,21 +69,30 @@ export function Console({ file, code, live }: { file: Source; code: () => string
     }
     append({ kind: 'command', text: interactive ? '› ' + source : 'Run ' + file.name })
     setRunning(true)
+    setPhase('Starting runtime…')
     try {
       const session = active.current ?? {
-        worker: new Worker(new URL('../runner/runner.worker.ts', import.meta.url), {
-          type: 'module',
-        }),
+        worker: repl
+          ? new Worker(new URL('../runner/runner.worker.ts', import.meta.url), { type: 'module' })
+          : new Worker(new URL('../runner/toolchain.worker.ts', import.meta.url), {
+              type: 'module',
+            }),
         ready: false,
       }
       active.current = session
       const run = () => {
         clearTimeout(session.timer)
         session.timer = window.setTimeout(
-          () => stop('Execution timed out. Console reset.'),
-          timeout + 500,
+          () => stop(repl ? 'Execution timed out. Console reset.' : 'Runtime startup timed out.'),
+          repl ? timeout + 500 : 100000,
         )
-        session.worker.postMessage({ language, code: source, interactive } satisfies Command)
+        session.worker.postMessage({
+          language,
+          code: source,
+          filename: file.name,
+          stdin,
+          interactive,
+        } satisfies Command)
       }
       session.worker.onerror = (e) => {
         e.preventDefault()
@@ -88,6 +100,23 @@ export function Console({ file, code, live }: { file: Source; code: () => string
       }
       session.worker.onmessage = ({ data }: MessageEvent<Response>) => {
         if (active.current !== session) return
+        if ('phase' in data) {
+          clearTimeout(session.timer)
+          const stage = {
+            loading: 'Loading browser runtime…',
+            compiling: 'Preparing program…',
+            running: 'Running…',
+          }[data.phase]
+          setPhase(stage)
+          const limit = { loading: 100000, compiling: 45000, running: 4000 }[data.phase]
+          const message = {
+            loading: 'Runtime loading timed out.',
+            compiling: 'Compilation timed out.',
+            running: 'Execution timed out.',
+          }[data.phase]
+          session.timer = window.setTimeout(() => stop(message + ' Console reset.'), limit)
+          return
+        }
         if (data.ready) {
           session.ready = true
           run()
@@ -121,64 +150,62 @@ export function Console({ file, code, live }: { file: Source; code: () => string
           <Terminal size={16} />
           Console
         </button>
-        {!enabled ? (
-          <span className="ml-auto text-muted-foreground">
-            {languages[file.language]} execution unavailable
+        <>
+          <span className="sandbox-badge">
+            <ShieldCheck size={14} />
+            Isolated · No network
           </span>
-        ) : (
-          <>
-            <span className="sandbox-badge">
-              <ShieldCheck size={14} />
-              Isolated · No network
-            </span>
-            {open && (
-              <>
-                <button title="Clear output" aria-label="Clear output" onClick={() => setLines([])}>
-                  <Trash2 size={15} />
-                </button>
-                <button
-                  title="Reset console"
-                  aria-label="Reset console"
-                  onClick={() => {
-                    destroy()
-                    setRunning(false)
-                    setLines([])
-                    setInput('')
-                  }}
-                >
-                  <RotateCcw size={15} />
-                </button>
-              </>
-            )}
-            {running ? (
-              <Button size="sm" className="run" onClick={() => stop()}>
-                <Square /> Stop
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                className="run"
-                disabled={!live}
-                onClick={() => evaluate(code(), false)}
+          {open && (
+            <>
+              <button title="Clear output" aria-label="Clear output" onClick={() => setLines([])}>
+                <Trash2 size={15} />
+              </button>
+              <button
+                title="Reset console"
+                aria-label="Reset console"
+                onClick={() => {
+                  destroy()
+                  setRunning(false)
+                  setLines([])
+                  setInput('')
+                }}
               >
-                <Play />
-                Run
-              </Button>
-            )}
-          </>
-        )}
+                <RotateCcw size={15} />
+              </button>
+            </>
+          )}
+          {running ? (
+            <Button size="sm" className="run" onClick={() => stop()}>
+              <Square /> Stop
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              className="run"
+              disabled={!live}
+              onClick={() => evaluate(code(), false)}
+            >
+              <Play />
+              Run
+            </Button>
+          )}
+        </>
         {open && (
           <button aria-label="Close console" onClick={() => setOpen(false)}>
             <X size={16} />
           </button>
         )}
       </div>
-      {open && enabled && (
+      {open && (
         <div className="console-body">
           <div role="log" aria-label="Console output" className="console-output">
             {!lines.length && (
               <span className="text-muted-foreground">
-                Run the open file or enter a {languages[file.language]} expression below.
+                {repl
+                  ? 'Run the open file or enter a ' +
+                    languages[file.language] +
+                    ' expression below.'
+                  : 'Run this file in your browser. Enter any standard input below before running.'}
               </span>
             )}
             {lines.map((l, i) => (
@@ -188,47 +215,62 @@ export function Console({ file, code, live }: { file: Source; code: () => string
             ))}
             <div ref={end} />
           </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (!input.trim() || running) return
-              commands.current = [...commands.current, input].slice(-40)
-              cursor.current = commands.current.length
-              evaluate(input, true)
-              setInput('')
-            }}
-          >
-            <span>›</span>
-            <input
-              aria-label="Console input"
-              autoComplete="off"
+          {running && (
+            <div role="status" className="px-4 text-xs text-muted-foreground">
+              {phase}
+            </div>
+          )}
+          <label className="flex items-start gap-3 border-t px-4 py-2 text-xs text-muted-foreground">
+            <span className="pt-1">Stdin</span>
+            <textarea
+              aria-label="Standard input"
+              className="min-w-0 flex-1 resize-y rounded border bg-background px-2 py-1 text-foreground"
+              rows={2}
+              placeholder="Optional input for the next run"
               spellCheck={false}
-              maxLength={2048}
-              placeholder="Enter an expression"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                  e.preventDefault()
-                  cursor.current = Math.max(
-                    0,
-                    Math.min(
-                      commands.current.length,
-                      cursor.current + (e.key === 'ArrowUp' ? -1 : 1),
-                    ),
-                  )
-                  setInput(commands.current[cursor.current] ?? '')
-                }
-              }}
+              maxLength={maxStdin}
+              value={stdin}
+              onChange={(event) => setStdin(event.target.value)}
             />
-            <button disabled={running || !input.trim()}>Enter ↵</button>
-          </form>
+          </label>
+          {repl && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!input.trim() || running) return
+                commands.current = [...commands.current, input].slice(-40)
+                cursor.current = commands.current.length
+                evaluate(input, true)
+                setInput('')
+              }}
+            >
+              <span>›</span>
+              <input
+                aria-label="Console input"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={2048}
+                placeholder="Enter an expression"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    cursor.current = Math.max(
+                      0,
+                      Math.min(
+                        commands.current.length,
+                        cursor.current + (e.key === 'ArrowUp' ? -1 : 1),
+                      ),
+                    )
+                    setInput(commands.current[cursor.current] ?? '')
+                  }
+                }}
+              />
+              <button disabled={running || !input.trim()}>Enter ↵</button>
+            </form>
+          )}
         </div>
-      )}
-      {open && !enabled && (
-        <p className="p-4 text-sm text-muted-foreground">
-          Only JavaScript and TypeScript can run locally. Editing and sharing still work.
-        </p>
       )}
     </section>
   )

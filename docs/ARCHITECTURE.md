@@ -54,6 +54,7 @@ Design references include the OWASP guides on [password storage](https://cheatsh
 | POST /:id/versions/:version/restore | Owner replaces files and records a backup and restore event                                |
 | GET /:id/workspace                  | Members read file metadata, the member list and the latest 100 messages                    |
 | PATCH /:id/members/:userId          | Only the owner may switch a non-owner between editor and viewer                            |
+| PUT /:id/files/starter/:language    | Owner or editor opens or creates a starter file without changing other files               |
 | POST /:id/files                     | Owner or editor creates an empty file                                                      |
 | PATCH /:id/files/:fileId            | Owner or editor updates the filename and language                                          |
 | DELETE /:id/files/:fileId           | Owner or editor deletes a file and closes its live channels. At least one file must remain |
@@ -82,6 +83,16 @@ A redemption transaction checks room scope, account binding and expiry, deletes 
 The browser loads a separate module worker on explicit Run or console submission. The worker strips TypeScript syntax with Sucrase and evaluates a single global script inside [QuickJS WebAssembly](https://github.com/justjake/quickjs-emscripten). The guest receives only console callbacks that return no host objects. There is no module loader, browser global, Node capability or host network API in the guest. The worker response adds a Content Security Policy with `connect-src 'none'` and no child workers. Its script sources allow bundled local modules and WebAssembly. The API has no execution endpoint.
 
 Each file run starts a fresh VM. Console expressions reuse the active local VM. Only the local browser sees output and command history. Rendering uses React text nodes. The worker caps input, console lines, characters, stack and VM heap. A QuickJS interrupt handler enforces the evaluation deadline. The window also [terminates the worker](https://developer.mozilla.org/en-US/docs/Web/API/Worker/terminate) on timeout or manual stop. Once the limit trips, later commands get a fresh worker. The heap limit covers QuickJS guest allocations rather than the entire browser process, compiler or WebAssembly runtime. This isolation has automated regression coverage and has not received an independent security audit.
+
+C++ runs Clang/LLD through YoWASP and executes the resulting WASI binary with an in-browser WASI shim. Python runs CPython against a virtual filesystem containing its standard library and the submitted script. C++ receives no preopened directories. Java uses javac and TeaVM to generate WebAssembly GC, checks the emitted imports before instantiation, and disables TeaVM filesystem and JavaScript interop. Each toolchain run uses a disposable worker. It has separate deadlines for loading, compilation and execution. The worker can download only same-origin assets under its CSP, and the guest gets no browser fetch or network capability. QuickJS retains its distinct network-denying worker policy.
+
+Sources and licenses are listed in [the runtime manifest](../apps/frontend/scripts/runtimes.mjs) and [deployment notes](DEPLOYMENT.md#browser-runtime-assets). The browser runner bounds stdio and source sizes. C++ has a 64 MiB Wasm linear memory ceiling. The worker watchdog covers all guest languages, but does not impose a hard process-wide memory quota on browser engines or Java's managed Wasm GC heap.
+
+## Room calls
+
+Room calls use authenticated `/call/:roomId` WebSockets. The server keeps two opt-in slots per room and forwards a bounded SDP offer and answer only between those slots. It shares the room membership, session, origin, ping and revocation checks with editor sockets. Signal payloads are transient and no SDP or media is logged or persisted. The first participant offers, the second answers, and either departure closes the pair. Camera and microphone permissions are available only to the same-origin room document.
+
+The browsers use [free Cloudflare STUN](https://developers.cloudflare.com/realtime/turn/faq/) for address discovery and send audio and video directly over encrypted WebRTC. IP addresses may be visible to the other participant. There is no media relay or managed calling service.
 
 ## Version history
 

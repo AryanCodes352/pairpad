@@ -38,7 +38,9 @@ export function createApp(db: Database) {
       res.set({
         'Content-Security-Policy': policy.join('; '),
         'Strict-Transport-Security': 'max-age=31536000',
-        'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+        'Permissions-Policy': /^\/room\/[^/]+\/?$/.test(req.path)
+          ? 'camera=(self), microphone=(self), geolocation=()'
+          : 'camera=(), microphone=(), geolocation=()',
       })
     }
     res.set({
@@ -76,11 +78,23 @@ export function createApp(db: Database) {
         redirect: false,
         setHeaders(res, path) {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
-          if (path.includes('runner.worker'))
+          const toolchain = path.includes('toolchain.worker')
+          if (toolchain || path.includes('runner.worker'))
             res.setHeader(
               'Content-Security-Policy',
-              "default-src 'none'; connect-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'none'",
+              `default-src 'none'; connect-src ${toolchain ? "'self'" : "'none'"}; script-src 'self' 'wasm-unsafe-eval'; worker-src 'none'`,
             )
+        },
+      }),
+    )
+    app.use(
+      '/runtimes',
+      express.static(resolve(dist, 'runtimes'), {
+        index: false,
+        redirect: false,
+        maxAge: '1h',
+        setHeaders(res) {
+          res.setHeader('Cache-Control', 'public, max-age=3600')
         },
       }),
     )

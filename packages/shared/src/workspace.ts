@@ -13,6 +13,32 @@ export const extensions: Record<Language, string> = {
   java: 'java',
   python: 'py',
 }
+export const starterNames: Record<Language, string> = {
+  typescript: 'index.ts',
+  javascript: 'index.js',
+  cpp: 'main.cpp',
+  java: 'Main.java',
+  python: 'main.py',
+}
+
+export function starterCode(language: Language, name: string) {
+  switch (language) {
+    case 'cpp':
+      return '#include <iostream>\n\nint main() {\n    std::cout << "Hello, World!\\n";\n}\n'
+    case 'java':
+      return (
+        'public class ' +
+        name.slice(0, -5) +
+        ' {\n    public static void main(String[] args) {\n        System.out.println("Hello, World!");\n    }\n}\n'
+      )
+    case 'python':
+      return 'print("Hello, World!")\n'
+    case 'typescript':
+      return 'const message: string = "Hello, World!"\nconsole.log(message)\n'
+    case 'javascript':
+      return 'console.log("Hello, World!")\n'
+  }
+}
 export function isLanguage(value: unknown): value is Language {
   return typeof value === 'string' && Object.hasOwn(languages, value)
 }
