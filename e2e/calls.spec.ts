@@ -96,7 +96,8 @@ test('two opt-in members exchange audio and video, control devices and close on 
     expect(ownerSignal.candidates).toBeGreaterThan(0)
     expect(peerSignal.candidates).toBeGreaterThan(0)
     await peer.evaluate(() => {
-      const connection = (window as Window & { testPeer: RTCPeerConnection }).testPeer
+      const connection = (window as Window & { testPeer?: RTCPeerConnection }).testPeer
+      if (!connection) throw new Error('Expected the connected test peer.')
       Object.defineProperty(connection, 'iceConnectionState', {
         configurable: true,
         get: () => 'failed',
